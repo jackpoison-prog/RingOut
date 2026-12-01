@@ -37,6 +37,42 @@ int main() {
   Check(Translate("`Unknown`") == "`Unknown`" && Translate("") == "", "unknown names unchanged");
   Check(Translate("`Button S") == "`Button S", "an unclosed quote is left as is");
 
+  // Bare names: how Dolphin writes an all-letter name after a CONTROLS rebind.
+  Check(Translate("Start") == "Menu", "a bare SDL name; an all-letter result stays bare");
+  Check(Translate("Thumb L") == "Thumb L", "two barewords are not one name");
+  Check(Translate("Back | Guide") == "View | Steam", "bare names in an expression");
+  Check(Translate("A", To::Sdl) == "`Button S`", "a bare native name needing quotes going back");
+  Check(Translate("`D-Pad Up` & Menu", To::Sdl) == "`Pad N` & Start", "native -> SDL, mixed quoting");
+
+  // The round trip is exact, so switching back on the CONTROLS tab restores the profile.
+  for (const auto& [sdl, deck] : kNames) {
+    const std::string quoted = "`" + std::string(sdl) + "`";
+    Check(Translate(Translate(quoted), To::Sdl) == quoted, "round trip");
+  }
+
+  // What must NOT be renamed.
+  Check(Translate("`SDL/1/Xbox One S Controller:Button S`") ==
+            "`SDL/1/Xbox One S Controller:Button S`",
+        "a name qualified with another device");
+  Check(Translate("toggle(`Button S`)") == "toggle(`A`)", "a function call keeps its name");
+  Check(Translate("$Start + 'Start' /* Start */") == "$Start + 'Start' /* Start */",
+        "variables, literals, comments");
+  Check(Translate("0.5 * `Left Y+`") == "0.5 * `Left Stick Y+`", "a number");
+  Check(Translate("`Unknown` | L1_x") == "`Unknown` | L1_x", "unmapped bare word untouched");
+
+  // The startup repair's test: a profile in native names is left alone.
+  Check(HasSdlNames("`Button S`") && HasSdlNames("Start"), "SDL names found");
+  Check(!HasSdlNames("`A`") && !HasSdlNames("Menu") && !HasSdlNames(""), "native names are not");
+
+  // Only SDL <-> SteamDeck is a rename.
+  Check(Direction("SDL/0/Steam Virtual Gamepad", "SteamDeck/0/Steam Deck") == To::Deck, "to the Deck");
+  Check(Direction("SteamDeck/0/Steam Deck", "SDL/0/Steam Deck Controller") == To::Sdl, "back to SDL");
+  Check(Direction("SteamDeck/0/Steam Deck", "SDL/1/Xbox One S Controller") == To::Sdl,
+        "SDL names are SDL's, any gamepad");
+  Check(!Direction("XInput2/0/Virtual core pointer", "SteamDeck/0/Steam Deck") &&
+            !Direction("SDL/0/Steam Deck Controller", "SDL/1/Xbox One S Controller"),
+        "keyboard and SDL <-> SDL are not renamed");
+
   if (g_failures != 0)
     return EXIT_FAILURE;
   std::puts("deck_native_pad: all checks passed");

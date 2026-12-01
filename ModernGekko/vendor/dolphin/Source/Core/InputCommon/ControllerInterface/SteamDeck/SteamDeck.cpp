@@ -115,7 +115,9 @@ public:
 
 private:
   hid_device* m_device;
-  DeckInputReport m_latest_input;
+  // Zeroed: until the first HID report every button read heap garbage, so a
+  // "pressed" Steam button fired a screenshot before boot (RingOut, 2026-11-30).
+  DeckInputReport m_latest_input{};
   int m_gyro_reenable = 0;
 };
 

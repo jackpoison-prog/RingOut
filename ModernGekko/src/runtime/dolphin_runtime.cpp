@@ -243,8 +243,31 @@ void RebindPadsToPresentDevices() {
     bool native_taken = false;
     for (int i = 0; i < config->GetControllerCount(); ++i) {
       auto *const pad = config->GetController(i);
-      if (pad != nullptr && pad->GetDefaultDevice().ToString() == *native)
-        native_taken = true;
+      if (pad == nullptr || pad->GetDefaultDevice().ToString() != *native)
+        continue;
+      native_taken = true;
+      // Already on the native device but still bound by SDL names: 2.0.1's
+      // CONTROLS tab switched the device without renaming and saved that, and
+      // the result binds 0 of 29 for good (RingOut#26, second report). Rename
+      // in place; a profile already in the native names is left untouched.
+      int renamed = 0;
+      for (auto &group : pad->groups) {
+        for (auto &control : group->controls) {
+          const std::string expr = control->control_ref->GetExpression();
+          if (!RingOutDeckPad::HasSdlNames(expr))
+            continue;
+          control->control_ref->SetExpression(
+              RingOutDeckPad::Translate(expr, RingOutDeckPad::To::Deck));
+          ++renamed;
+        }
+      }
+      if (renamed != 0) {
+        std::fprintf(stderr,
+                     "[input] pad %d on '%s': %d binding(s) still used SDL "
+                     "names, renamed to the Deck's\n",
+                     i + 1, native->c_str(), renamed);
+        pad->UpdateReferences(g_controller_interface);
+      }
     }
     for (int i = 0; i < config->GetControllerCount() && !native_taken; ++i) {
       auto *const pad = config->GetController(i);
@@ -1040,6 +1063,12 @@ RuntimeCreateResult Runtime::Create(RuntimeConfig config) {
   UICommon::InitControllers(impl->platform->GetWindowSystemInfo());
   impl->controllers_initialized = true;
   RebindPadsToPresentDevices();
+  // EmuThread reloads GCPadNew.ini at boot (Core.cpp, Pad::LoadConfig), which
+  // put every repair above back the way the file had it. Repeat it there. On a
+  // Deck launched through Steam that reload was the whole of RingOut#26: the
+  // pad went back to 'SDL/0/Steam Deck Controller', which Game Mode hides, and
+  // the Deck's own controls read nothing (2026-11-30, on hardware).
+  Pad::SetAfterLoadConfigHook(RebindPadsToPresentDevices);
   impl->platform->SetTitle(impl->title);
 
   ApplyCoreSettings(impl->metadata);
@@ -1063,6 +1092,7 @@ Runtime::~Runtime() {
     Core::Shutdown(Core::System::GetInstance());
   }
   m_impl->state_hook = {};
+  Pad::SetAfterLoadConfigHook({});
   if (m_impl->controllers_initialized)
     UICommon::ShutdownControllers();
   if (m_impl->ui_initialized)

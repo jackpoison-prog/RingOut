@@ -38,9 +38,18 @@ void Initialize()
   s_config.LoadConfig();
 }
 
+static std::function<void()> s_after_load_config;
+
+void SetAfterLoadConfigHook(std::function<void()> hook)
+{
+  s_after_load_config = std::move(hook);
+}
+
 void LoadConfig()
 {
   s_config.LoadConfig();
+  if (s_after_load_config)
+    s_after_load_config();
 }
 
 void GenerateDynamicInputTextures()

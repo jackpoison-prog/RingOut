@@ -36,6 +36,8 @@
 
 #include "Common/Config/Config.h"
 #include "VideoCommon/VideoBackendBase.h"
+// Header-only and Dolphin-free, shared with the runtime's startup rebind.
+#include "../../../../../src/runtime/deck_native_pad.hpp"
 #include "Core/NetPlay/NetPlayProto.h"
 #include "Common/FileUtil.h"
 #include "Common/IniFile.h"
@@ -2818,6 +2820,23 @@ void OnKey(Key key)
   {
     if (auto* const pad = GetConfiguredPad())
     {
+      // SDL and SteamDeck name the same Deck buttons differently, so moving a
+      // pad between them has to rename its bindings too. Switching the device
+      // alone left every binding naming a control the new device lacks: 0 of
+      // 29 bound, saved, and dead on every later launch (RingOut#26).
+      if (const auto to =
+              RingOutDeckPad::Direction(pad->GetDefaultDevice().ToString(), new_device))
+      {
+        for (auto& group : pad->groups)
+        {
+          for (auto& control : group->controls)
+          {
+            const std::string expr = control->control_ref->GetExpression();
+            if (!expr.empty())
+              control->control_ref->SetExpression(RingOutDeckPad::Translate(expr, *to));
+          }
+        }
+      }
       pad->SetDefaultDevice(new_device);
       pad->UpdateReferences(g_controller_interface);
       if (auto* const config = Pad::GetConfig())
@@ -4021,13 +4040,29 @@ void PollMenuGamepad()
   static constexpr const char* kInputNames[] = {"Pad N",    "Pad S",    "Pad W", "Pad E",
                                                 "Button S", "Button E", "Button W", "Back",
                                                 "Guide"};
+  // The same buttons under the Steam Deck backend's names ("SteamDeck/0/Steam
+  // Deck"), where a Deck's pad lives since 2.0.1. Without these the menu found
+  // none of its inputs there and could not be opened or driven from the Deck's
+  // own controls (RingOut#26, on hardware 2026-11-30). Index-aligned with
+  // kInputNames; a name is tried only when the SDL one does not exist.
+  // Guide has NO Deck counterpart on purpose: the Deck's equivalent is the
+  // Steam button, which Steam owns in Game Mode -- and mapping it here took a
+  // screenshot on a press made before the core existed, which crashed in
+  // SaveScreenShot (first Deck run of this change).
+  static constexpr const char* kDeckInputNames[] = {
+      "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "A", "B", "X", "View", nullptr};
+  static_assert(std::size(kDeckInputNames) == std::size(kInputNames));
   static std::weak_ptr<ciface::Core::Device> cached_device;
   static const ciface::Core::Device::Input* cached_inputs[std::size(kInputNames)] = {};
   if (cached_device.lock() != device)
   {
     cached_device = device;
     for (std::size_t i = 0; i < std::size(kInputNames); ++i)
+    {
       cached_inputs[i] = device->FindInput(kInputNames[i]);
+      if (cached_inputs[i] == nullptr && kDeckInputNames[i] != nullptr)
+        cached_inputs[i] = device->FindInput(kDeckInputNames[i]);
+    }
   }
   const auto find_input = [&](const char* name) -> const ciface::Core::Device::Input* {
     for (std::size_t i = 0; i < std::size(kInputNames); ++i)
@@ -4115,7 +4150,10 @@ void PollMenuGamepad()
   // happens while the core is running.
   {
     static bool guide_held = false;
-    if (pressed("Guide", &guide_held) && !IsOpen())
+    // Only with a running core: before boot SaveScreenShot dereferences state
+    // that does not exist yet and crashes.
+    if (pressed("Guide", &guide_held) && !IsOpen() &&
+        Core::IsRunning(Core::System::GetInstance()))
     {
       Core::SaveScreenShot();
       OSD::AddMessage("Screenshot saved -- see SHOTS in the pause menu", 3000);

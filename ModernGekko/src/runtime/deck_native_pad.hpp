@@ -17,7 +17,9 @@
 //
 // No Dolphin headers: unit-tested on its own (tests/deck_native_pad_test.cpp).
 
+#include <algorithm>
 #include <array>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -70,41 +72,135 @@ inline bool IsDeckNative(std::string_view device)
   return device.starts_with("SteamDeck/");
 }
 
-// A binding expression with every `quoted` SDL control renamed. A name with no
-// SteamDeck twin is left as it is (it binds to nothing, as it would have).
-inline std::string Translate(std::string_view expr)
+// Which way a profile's names have to go when its pad moves from one device to
+// another. Only the two backends that name the Deck's own pad are paired: SDL
+// names every recognised gamepad the same way, so SDL <-> SteamDeck is a pure
+// rename, while any other pair (a keyboard, say) has no meaningful mapping.
+enum class To
 {
+  Deck,
+  Sdl,
+};
+
+inline std::optional<To> Direction(std::string_view from_device, std::string_view to_device)
+{
+  if (from_device.starts_with("SDL/") && IsDeckNative(to_device))
+    return To::Deck;
+  if (IsDeckNative(from_device) && to_device.starts_with("SDL/"))
+    return To::Sdl;
+  return std::nullopt;
+}
+
+inline std::string_view Rename(std::string_view name, To to)
+{
+  for (const auto& [sdl, deck] : kNames)
+  {
+    if (name == (to == To::Deck ? sdl : deck))
+      return to == To::Deck ? deck : sdl;
+  }
+  return name;
+}
+
+namespace detail
+{
+inline bool IsAlpha(char c)
+{
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+// The characters Dolphin's lexer takes into a bareword or a $variable.
+inline bool IsWordChar(char c)
+{
+  return IsAlpha(c) || (c >= '0' && c <= '9') || c == '_';
+}
+}  // namespace detail
+
+// A binding expression with every control name renamed (see Rename). Names can
+// appear two ways, and both are handled: `quoted`, as the default profile writes
+// them, and bare, which is how Dolphin's own mapping writes an all-letter name
+// (`Start`, `A`, `Menu`) when a control is rebound on the CONTROLS tab. A quoted
+// name qualified with another device (`DEV:name`), a function call, a $variable,
+// a 'literal' and a /* comment */ are left as they are, and so is a name with no
+// twin on the other backend (it binds to nothing, as it would have).
+inline std::string Translate(std::string_view expr, To to = To::Deck)
+{
+  using detail::IsAlpha;
+  using detail::IsWordChar;
   std::string out;
   out.reserve(expr.size() + 16);
   std::size_t i = 0;
+  const auto copy_through = [&](std::size_t end) {
+    const std::size_t stop = end == std::string_view::npos ? expr.size() : end;
+    out += expr.substr(i, stop - i);
+    i = stop;
+  };
   while (i < expr.size())
   {
-    if (expr[i] != '`')
+    const char c = expr[i];
+    if (c == '`')
     {
-      out += expr[i++];
-      continue;
-    }
-    const std::size_t end = expr.find('`', i + 1);
-    if (end == std::string_view::npos)
-    {
-      out += expr.substr(i);
-      break;
-    }
-    const std::string_view name = expr.substr(i + 1, end - i - 1);
-    std::string_view mapped = name;
-    for (const auto& [sdl, deck] : kNames)
-    {
-      if (name == sdl)
+      const std::size_t end = expr.find('`', i + 1);
+      if (end == std::string_view::npos)
       {
-        mapped = deck;
+        copy_through(end);
         break;
       }
+      const std::string_view name = expr.substr(i + 1, end - i - 1);
+      out += '`';
+      out += name.find(':') == std::string_view::npos ? Rename(name, to) : name;
+      out += '`';
+      i = end + 1;
     }
-    out += '`';
-    out += mapped;
-    out += '`';
-    i = end + 1;
+    else if (c == '\'')
+    {
+      const std::size_t end = expr.find('\'', i + 1);
+      copy_through(end == std::string_view::npos ? end : end + 1);
+    }
+    else if (c == '/' && i + 1 < expr.size() && expr[i + 1] == '*')
+    {
+      const std::size_t end = expr.find("*/", i + 2);
+      copy_through(end == std::string_view::npos ? end : end + 2);
+    }
+    else if (c == '$' || IsAlpha(c) || (c >= '0' && c <= '9'))
+    {
+      std::size_t end = i + 1;
+      while (end < expr.size() && (IsWordChar(expr[end]) || (c != '$' && !IsAlpha(c) && expr[end] == '.')))
+        ++end;
+      const std::string_view word = expr.substr(i, end - i);
+      std::size_t next = end;
+      while (next < expr.size() && (expr[next] == ' ' || expr[next] == '\t'))
+        ++next;
+      const bool is_call = next < expr.size() && expr[next] == '(';
+      const std::string_view mapped = !IsAlpha(c) || is_call ? word : Rename(word, to);
+      if (mapped == word)
+      {
+        out += word;
+      }
+      else
+      {
+        const bool bare = std::ranges::all_of(mapped, IsAlpha);
+        if (!bare)
+          out += '`';
+        out += mapped;
+        if (!bare)
+          out += '`';
+      }
+      i = end;
+    }
+    else
+    {
+      out += c;
+      ++i;
+    }
   }
   return out;
+}
+
+// Whether an expression still names SDL controls -- a profile left that way on
+// the SteamDeck device binds nothing (RingOut#26, second report: the CONTROLS
+// tab used to switch the device without renaming, and saved it).
+inline bool HasSdlNames(std::string_view expr)
+{
+  return Translate(expr, To::Deck) != expr;
 }
 }  // namespace RingOutDeckPad
