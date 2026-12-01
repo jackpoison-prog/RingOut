@@ -40,12 +40,16 @@ New-Item -ItemType Directory -Force -Path $stage, $dl | Out-Null
 $ApiHeaders = @{ 'User-Agent' = 'ringout-ci'; 'Accept' = 'application/vnd.github+json' }
 if ($env:GITHUB_TOKEN) { $ApiHeaders['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
 
+# browser_download_url -> the asset's API url, for Fetch's fallback below.
+$script:ApiAssetUrl = @{}
+
 function Get-LatestAsset($repo, $pattern) {
     # Pinning tags rots; asking the API for the current release does not.
     $rel = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -Headers $ApiHeaders
     $asset = $rel.assets | Where-Object { $_.name -like $pattern } | Select-Object -First 1
     if (-not $asset) { throw "no asset matching '$pattern' in latest release of $repo" }
     Write-Host "  $repo -> $($asset.name)"
+    $script:ApiAssetUrl[$asset.browser_download_url] = $asset.url
     return $asset.browser_download_url
 }
 
@@ -55,13 +59,27 @@ function Get-TaggedAsset($repo, $tag, $pattern) {
     $asset = $rel.assets | Where-Object { $_.name -like $pattern } | Select-Object -First 1
     if (-not $asset) { throw "no asset matching '$pattern' in $repo release $tag" }
     Write-Host "  $repo@$tag -> $($asset.name)"
+    $script:ApiAssetUrl[$asset.browser_download_url] = $asset.url
     return $asset.browser_download_url
 }
 
 function Fetch($url, $file) {
+    # Retried, then fetched through the API. The 2.0.2 publish failed twice on
+    # ninja-win.zip with "618 jwt:expired" from the release-asset CDN (Varnish,
+    # IAD) while the same URL downloaded fine elsewhere and the other assets in
+    # the same job came through: a stale signed object at one cache, not a bad
+    # URL. The API asset endpoint redirects to a freshly signed link.
     $path = Join-Path $dl $file
     Write-Host "downloading $file"
-    Invoke-WebRequest -Uri $url -OutFile $path
+    for ($i = 1; $i -le 3; $i++) {
+        try { Invoke-WebRequest -Uri $url -OutFile $path; return $path }
+        catch { Write-Host "  attempt ${i}: $($_.Exception.Message)"; Start-Sleep -Seconds (10 * $i) }
+    }
+    $api = $script:ApiAssetUrl[$url]
+    if (-not $api) { throw "could not download $url" }
+    Write-Host "  falling back to the API asset endpoint"
+    $h = $ApiHeaders.Clone(); $h['Accept'] = 'application/octet-stream'
+    Invoke-WebRequest -Uri $api -Headers $h -OutFile $path
     return $path
 }
 
