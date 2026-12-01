@@ -193,7 +193,7 @@ Write-Host "==> ffmpeg"
 # Via Get-LatestAsset for the same reason llvm-mingw is: a hand-built URL rots.
 # The pattern deliberately excludes "-shared": the static build is a single exe
 # with no DLLs to ship alongside it.
-$ffUrl = Get-LatestAsset 'BtbN/FFmpeg-Builds' '*win64-lgpl-9.0.zip'
+$ffUrl = Get-LatestAsset 'BtbN/FFmpeg-Builds' '*win64-lgpl-9.1.zip'
 $ffZip = Fetch $ffUrl 'ffmpeg.zip'
 Expand-Archive $ffZip -DestinationPath $dl -Force
 $ffExe = Get-ChildItem $dl -Recurse -File -Filter 'ffmpeg.exe' | Select-Object -First 1

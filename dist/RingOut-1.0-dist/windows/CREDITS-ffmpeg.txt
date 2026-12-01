@@ -6,7 +6,7 @@ FFmpeg (Windows packages only)
   ffmpeg comes from the distribution; Windows has none, so it ships here.
   Without it the movies are a black screen with the audio still playing.
 
-  Build     BtbN FFmpeg-Builds, ffmpeg-n9.0-latest-win64-lgpl-9.0 (static)
+  Build     BtbN FFmpeg-Builds, ffmpeg-n9.1-latest-win64-lgpl-9.1 (static)
   Licence   LGPL-3.0-or-later       (built --enable-version3)
   Modified  no -- shipped exactly as published, byte for byte
 
@@ -17,7 +17,7 @@ FFmpeg (Windows packages only)
   LGPL requires that you can get the source for this component and relink it.
   Both halves are public and unmodified:
 
-    FFmpeg source, tag n9.0.1   https://github.com/FFmpeg/FFmpeg
+    FFmpeg source, tag n9.1     https://github.com/FFmpeg/FFmpeg
     the build recipe used       https://github.com/BtbN/FFmpeg-Builds
 
   This build deliberately excludes the GPL-only encoders (no libx264, libx265,
