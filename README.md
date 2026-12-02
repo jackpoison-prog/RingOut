@@ -125,19 +125,13 @@ packaging now fails if the two disagree.)
   vectors (0.2% of cycles — see [Status](#status))
 - **Vulkan renderer** with internal-resolution scaling, AA, anisotropic filtering
 - **Widescreen (16:9)** — `Alt+W`
-- **Any region** — US, Japanese and PAL discs all recompile. The OS idle loop is
-  found in *your* disc rather than assumed, so a new region needs no new constant,
-  and each ships its own cheat list and PGO profile
-- **Community "Plus" disc mods run too** — a modded disc (ID `GRSEPS`) recompiles
-  and plays with no special handling and no extra flags: its idle loop is detected
-  like any other disc, and it is given the US PGO profile because it hooks the US
-  executable in place rather than replacing it. Three of its code blocks rewrite
-  themselves at run time, fail the chunk hash and run interpreted, which is the
-  whole of its measured cost: 5-7% more CPU than the stock disc over the same
-  arcade route — but only **1.7 points of on-screen speed on a Steam Deck**,
-  because the display is not what the extra work competes with. It keeps a
-  **separate save file** from the stock disc, so neither can see the other's
-  saved data
+- **US disc (`GRSEAF`)** — the supported disc from 2.0.2 on.
+- **Japanese, PAL and the community "Plus" mod are legacy** — they recompile and
+  play in [2.0.2](https://github.com/jackpoison-prog/RingOut/releases/tag/v2.0.2),
+  the last release that supports them (each with its own detected idle loop, PGO
+  profile and cheat list; the Plus mod keeps its own save file). Later releases
+  are tested and tuned on the US disc only, unless I see interest in the others,
+  so keep the 2.0.2 download if you play one of them
 - **Reads the disc formats the file picker offers** — `.iso`, `.gcm`, `.wbfs`,
   `.rvz`, `.gcz`, `.wia` and NKit variants
 - **HD texture pack support** — drop a pack in `userdata/Load/Textures/GRS/`
@@ -172,9 +166,9 @@ packaging now fails if the two disagree.)
 - **Save states** — `Shift+F1`–`F8` to save, `F1`–`F8` to load
 - **Free camera** — fly the camera anywhere in a match
 - **FMV playback** via FFmpeg, replacing the software Sofdec decoder
-- **Cheat codes for all three regions** in `GameSettings/`, none enabled until you
-  say so. The US and Japanese lists were checked code by code for this project;
-  the PAL one is the list Dolphin already shipped and nobody could see
+- **Cheat codes** in `GameSettings/`, none enabled until you say so. The US list was
+  checked code by code for this project (the Japanese and PAL lists ship with the
+  legacy discs, above)
 - **Netplay** — a direct connection (LAN, VPN or a forwarded port) with a lobby,
   live ping and per-player game status. It is **delay-based, not rollback**: both
   peers run the same inputs on the same frame, which is the model the determinism
