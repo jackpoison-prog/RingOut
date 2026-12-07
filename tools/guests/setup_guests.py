@@ -79,11 +79,19 @@ def _already_built(game, want, gc_sha1):
         return False
 
 
+UNKNOWN_XBE = ('WARNING: this Default.xbe is not a version RingOut knows (SHA-1 %s); the disc itself is the %s\n'
+               'release, so Spawn will be tried anyway, but this MAY NOT WORK. If it fails, nothing is changed.\n'
+               'Either way, please post that SHA-1 at https://github.com/jackpoison-prog/RingOut/issues/30')
+
+
 def _identify(spawn_image, heihachi_image, spawn_table, heihachi_table):
-    spawn = heihachi = None
+    """-> (spawn, heihachi, warning): warning is the text to show when Spawn's executable is unknown."""
+    spawn = heihachi = warning = None
     if spawn_image:
         try:
-            spawn = releases.identify(xiso.open_image(spawn_image), table=spawn_table)
+            rel, root, xbe, unknown = releases.identify_lenient(xiso.open_image(spawn_image), table=spawn_table)
+            spawn = rel, root, xbe
+            if unknown: warning = UNKNOWN_XBE % (unknown, rel.name)
         except (xiso.ImageError, releases.Refusal) as e:
             raise _Refused(str(e))
         except OSError as e:
@@ -95,7 +103,7 @@ def _identify(spawn_image, heihachi_image, spawn_table, heihachi_table):
             raise _Refused(str(e))
         except OSError as e:
             raise _Refused('cannot read the PS2 disc image (%s)' % (e.strerror or e))
-    return spawn, heihachi
+    return spawn, heihachi, warning
 
 
 def _check_install(game, spawn, heihachi, gc_sha1):
@@ -165,9 +173,10 @@ def run(spawn_image, heihachi_image, game, log, check_only=False, build=build, s
     if not spawn_image and not heihachi_image:
         print('nothing to build: give --spawn or --heihachi'); return REFUSED
     try:
-        spawn, heihachi = _identify(spawn_image, heihachi_image, spawn_table, heihachi_table)
+        spawn, heihachi, warning = _identify(spawn_image, heihachi_image, spawn_table, heihachi_table)
+        if warning: print(warning)
         if check_only:
-            if spawn: print('Spawn: %s Xbox disc recognised' % spawn[0].name)
+            if spawn: print('Spawn: %s Xbox disc recognised%s' % (spawn[0].name, ' (unknown executable)' if warning else ''))
             if heihachi: print('Heihachi: %s PS2 disc recognised' % heihachi[0].name)
             return BUILT
         _repair(game)
@@ -197,7 +206,9 @@ def run(spawn_image, heihachi_image, game, log, check_only=False, build=build, s
             traceback.print_exc(file=lf)
             shutil.rmtree(new, ignore_errors=True)
             if os.path.isdir(old) and not os.path.isdir(cur): os.rename(old, cur)
-            print('%s could not be built (details: %s)' % (names, log)); return FAILED
+            print('%s could not be built (details: %s)' % (names, log))
+            if warning: print('The likely cause is the unknown Default.xbe above: this version of it is not usable.')
+            return FAILED
     # The old install goes only now, with the new archive in place. The runtime ignores it if this is cut short.
     if os.path.isdir(old_format): shutil.rmtree(old_format)
     print('%s built' % names)

@@ -72,23 +72,15 @@ static BOOL pick_file(wchar_t *out, DWORD n, const wchar_t *title, const wchar_t
     return GetOpenFileNameW(&ofn);
 }
 
-static BOOL pick_iso(wchar_t *out, DWORD n)
+static BOOL pick_iso(wchar_t *out, DWORD n, const wchar_t *title)
 {
     /* Only what dolrecomp can actually read. Offering .rvz/.gcz/.gcm led
      * straight to "Disc extraction failed" after the user had already picked a
      * file -- the extractor rejects them by extension. */
-    return pick_file(out, n, L"Ring Out - select your game disc image",
+    return pick_file(out, n, title,
                      L"GameCube disc images (*.iso;*.wbfs)\0"
                      L"*.iso;*.wbfs\0"
                      L"All files (*.*)\0*.*\0");
-}
-
-/* The guest fighters' disc images: plain .iso, as the converters read them.
- * Cancel leaves out empty, which means "not this one". */
-static void pick_guest(wchar_t *out, DWORD n, const wchar_t *title)
-{
-    if (!pick_file(out, n, title, L"Disc images (*.iso)\0*.iso\0All files (*.*)\0*.*\0"))
-        out[0] = L'\0';
 }
 
 /* Run a command line and wait. Returns its exit code, or -1 if it never started. */
@@ -111,6 +103,177 @@ static int run_and_wait(wchar_t *cmdline, const wchar_t *workdir)
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
     return (int)code;
+}
+
+/* What check_disc() and the pickers say a disc is. */
+enum { DISC_OK = 0, DISC_MAY_NOT_WORK = 2 };
+
+/* Check ONE disc image now, with setup.ps1 -CheckOnly, so a wrong disc is found
+ * when it is picked rather than minutes into the build. kind is NULL for the
+ * GameCube disc, L"-Spawn" or L"-Heihachi" for a guest. Returns setup.ps1's
+ * status (DISC_OK, DISC_MAY_NOT_WORK, anything else refused); msg receives the
+ * message to show. */
+static int check_disc(const wchar_t *kind, const wchar_t *path, wchar_t *msg, size_t n)
+{
+    wchar_t setup[MAX_PATH], report[MAX_PATH], tmp[MAX_PATH];
+    wchar_t *cmd;
+    size_t cap;
+    int rc;
+    FILE *f;
+
+    msg[0] = L'\0';
+    here_path(setup, MAX_PATH, L"setup.ps1");
+    if (!GetTempPathW(MAX_PATH, tmp))
+        wcscpy(tmp, L".\\");
+    _snwprintf(report, MAX_PATH, L"%lsringout-disc-check-%lu.txt", tmp, GetCurrentProcessId());
+    report[MAX_PATH - 1] = L'\0';
+    DeleteFileW(report);
+
+    cap = wcslen(setup) + wcslen(path) + wcslen(report) + 160;
+    cmd = (wchar_t *)calloc(cap, sizeof *cmd);
+    if (!cmd)
+        die(L"Out of memory.");
+    _snwprintf(cmd, cap,
+               L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%ls\" -CheckOnly %ls \"%ls\" -CheckReport \"%ls\"",
+               setup, kind ? kind : L"", path, report);
+    rc = run_and_wait(cmd, g_here);
+    free(cmd);
+    if (rc == -1)
+    {
+        _snwprintf(msg, n, L"Could not start PowerShell to check the disc image.");
+        msg[n - 1] = L'\0';
+        return 1;
+    }
+
+    /* The report is UTF-8 without a BOM. */
+    f = _wfopen(report, L"rb");
+    if (f)
+    {
+        char buf[4096];
+        size_t len = fread(buf, 1, sizeof buf - 1, f);
+        fclose(f);
+        buf[len] = '\0';
+        if (!MultiByteToWideChar(CP_UTF8, 0, buf, -1, msg, (int)n))
+            msg[0] = L'\0';
+        msg[n - 1] = L'\0';
+    }
+    DeleteFileW(report);
+    if (rc != DISC_OK && !msg[0])
+    {
+        _snwprintf(msg, n, L"That disc image could not be checked (status %d).", rc);
+        msg[n - 1] = L'\0';
+    }
+    return rc;
+}
+
+/* The discs picked last time, in userdata\last-discs.txt (setup.ps1 deletes
+ * work\ on every build; userdata\ is the player's and is always kept). One
+ * line each, UTF-8: gc=<path>, ps2=<path>, xbox=<path>. */
+static void load_last_discs(wchar_t *gc, wchar_t *ps2, wchar_t *xbox)
+{
+    wchar_t p[MAX_PATH];
+    char line[MAX_PATH * 4];
+    FILE *f;
+
+    gc[0] = ps2[0] = xbox[0] = L'\0';
+    here_path(p, MAX_PATH, L"userdata\\last-discs.txt");
+    f = _wfopen(p, L"rb");
+    if (!f)
+        return;
+    while (fgets(line, sizeof line, f))
+    {
+        wchar_t *dst = NULL;
+        char *v = strchr(line, '=');
+        size_t len;
+
+        if (!v)
+            continue;
+        *v++ = '\0';
+        len = strlen(v);
+        while (len && (v[len - 1] == '\n' || v[len - 1] == '\r'))
+            v[--len] = '\0';
+        if (strcmp(line, "gc") == 0)
+            dst = gc;
+        else if (strcmp(line, "ps2") == 0)
+            dst = ps2;
+        else if (strcmp(line, "xbox") == 0)
+            dst = xbox;
+        if (dst && !MultiByteToWideChar(CP_UTF8, 0, v, -1, dst, MAX_PATH))
+            dst[0] = L'\0';
+    }
+    fclose(f);
+}
+
+static void save_last_discs(const wchar_t *gc, const wchar_t *ps2, const wchar_t *xbox)
+{
+    const wchar_t *vals[3] = { gc, ps2, xbox };
+    const char *keys[3] = { "gc", "ps2", "xbox" };
+    wchar_t p[MAX_PATH];
+    char buf[MAX_PATH * 4];
+    FILE *f;
+    int i;
+
+    here_path(p, MAX_PATH, L"userdata\\last-discs.txt");
+    f = _wfopen(p, L"wb");
+    if (!f)
+        return;
+    for (i = 0; i < 3; ++i)
+    {
+        if (!WideCharToMultiByte(CP_UTF8, 0, vals[i], -1, buf, sizeof buf, NULL, NULL))
+            buf[0] = '\0';
+        fprintf(f, "%s=%s\n", keys[i], buf);
+    }
+    fclose(f);
+}
+
+/* Pick one disc and check it at once, as the Linux AppImage does: the disc used
+ * last time is offered first; a refused disc says why and asks again; a disc
+ * that MAY NOT WORK is the player's call. kind as check_disc(). Returns TRUE with
+ * out set, or FALSE on Cancel (for a guest: skip him). */
+static BOOL pick_checked(const wchar_t *kind, wchar_t *out, const wchar_t *title,
+                         const wchar_t *what, const wchar_t *saved)
+{
+    wchar_t msg[4096], q[MAX_PATH + 256];
+    BOOL offer_saved = saved && saved[0] && path_exists(saved);
+
+    for (;;)
+    {
+        int rc;
+
+        out[0] = L'\0';
+        if (offer_saved)
+        {
+            offer_saved = FALSE;
+            _snwprintf(q, sizeof q / sizeof *q, L"%ls: use the same disc as last time?\n\n%ls", what, saved);
+            q[sizeof q / sizeof *q - 1] = L'\0';
+            if (MessageBoxW(NULL, q, L"Ring Out", MB_YESNO | MB_ICONQUESTION) == IDYES)
+            {
+                wcsncpy(out, saved, MAX_PATH - 1);
+                out[MAX_PATH - 1] = L'\0';
+            }
+        }
+        if (!out[0])
+        {
+            BOOL picked = kind ? pick_file(out, MAX_PATH, title, L"Disc images (*.iso)\0*.iso\0All files (*.*)\0*.*\0")
+                               : pick_iso(out, MAX_PATH, title);
+            if (!picked)
+            {
+                out[0] = L'\0';
+                return FALSE;
+            }
+        }
+        rc = check_disc(kind, out, msg, sizeof msg / sizeof *msg);
+        if (rc == DISC_OK)
+            return TRUE;
+        if (rc == DISC_MAY_NOT_WORK)
+        {
+            wcsncat(msg, L"\n\nUse this disc anyway?", sizeof msg / sizeof *msg - wcslen(msg) - 1);
+            if (MessageBoxW(NULL, msg, L"Ring Out", MB_YESNO | MB_ICONWARNING) == IDYES)
+                return TRUE;
+            continue;
+        }
+        MessageBoxW(NULL, msg, L"Ring Out - that disc cannot be used", MB_OK | MB_ICONERROR);
+    }
 }
 
 static BOOL has_disc_extension(const wchar_t *p)
@@ -177,8 +340,9 @@ int wmain(int argc, wchar_t **argv)
 
     if (add_guests || !have_module() || !path_exists(game))
     {
-        BOOL ask_guests = add_guests;
+        wchar_t last_gc[MAX_PATH], last_ps2[MAX_PATH], last_xbox[MAX_PATH];
 
+        load_last_discs(last_gc, last_ps2, last_xbox);
         if (add_guests)
         {
             if (MessageBoxW(NULL,
@@ -186,8 +350,8 @@ int wmain(int argc, wchar_t **argv)
                             L"first setup. Your saves and settings are kept.\n\n"
                             L"You will be asked for three disc images you already have:\n"
                             L"  1. your US GameCube disc\n"
-                            L"  2. your Xbox disc, for Spawn (Cancel to skip him)\n"
-                            L"  3. your PS2 disc, for Heihachi (Cancel to skip him)\n\n"
+                            L"  2. your PS2 disc, for Heihachi (Cancel to skip him)\n"
+                            L"  3. your Xbox disc, for Spawn (Cancel to skip him)\n\n"
                             L"A guest already installed is kept only if you give his disc again.",
                             L"Ring Out - add guest fighters", MB_OKCANCEL | MB_ICONINFORMATION) != IDOK)
                 return 0;
@@ -196,28 +360,22 @@ int wmain(int argc, wchar_t **argv)
             wprintf(L"First run: this package contains no game data.\n"
                     L"You need a GameCube disc image you already have.\n\n");
 
-        if (!have_iso_arg && !pick_iso(iso, MAX_PATH))
+        /* The same three questions as the Linux AppImage, in its order: the
+         * GameCube disc (required), then the PS2 and Xbox discs for the guest
+         * fighters (Cancel skips each). Each disc is checked as it is picked.
+         * A disc given on the command line is a scripted run: no questions. */
+        if (!have_iso_arg &&
+            !pick_checked(NULL, iso, L"Ring Out - select your US GameCube disc image", L"GameCube disc", last_gc))
             die(L"No disc image selected. Setup cancelled.");
-
-        /* The guests are optional, so the first run asks once and defaults to
-         * No. A disc given on the command line is a scripted run: no question. */
-        if (!add_guests && !have_iso_arg)
-            ask_guests = MessageBoxW(NULL,
-                                     L"Optional: Ring Out can also add the guest fighters from the other "
-                                     L"versions of the game, if you have their disc images:\n\n"
-                                     L"  Spawn, from your Xbox disc\n"
-                                     L"  Heihachi, from your PS2 disc\n\n"
-                                     L"This needs the US GameCube disc. You can also add them later from "
-                                     L"the Start menu.\n\n"
-                                     L"Add guest fighters now?",
-                                     L"Ring Out - guest fighters",
-                                     MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
-        if (ask_guests)
+        if (add_guests || !have_iso_arg)
         {
-            pick_guest(xbox, MAX_PATH, L"Ring Out - Spawn: select your Xbox disc image (Cancel to skip)");
-            pick_guest(ps2, MAX_PATH, L"Ring Out - Heihachi: select your PS2 disc image (Cancel to skip)");
+            pick_checked(L"-Heihachi", ps2, L"Ring Out - Heihachi (optional): select your PS2 disc image, or Cancel to skip",
+                         L"PS2 disc, for Heihachi", last_ps2);
+            pick_checked(L"-Spawn", xbox, L"Ring Out - Spawn (optional): select your Xbox disc image, or Cancel to skip",
+                         L"Xbox disc, for Spawn", last_xbox);
             if (add_guests && !xbox[0] && !ps2[0])
                 die(L"No guest disc image selected. Nothing was changed.");
+            save_last_discs(iso, ps2, xbox);
         }
 
         {

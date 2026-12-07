@@ -45,7 +45,26 @@ class IdentifyTest(unittest.TestCase):
 
     def test_unknown_xbe(self):
         self.assertEqual(self.refusal({'root.olk': ROOT, 'Default.xbe': XBE_C}),
-                         'unrecognised Default.xbe (patched?) for the US release')
+                         'unrecognised Default.xbe (patched?) for the US release (sha1 %s)' % h(XBE_C))
+
+    def test_unknown_xbe_names_every_executable(self):
+        self.assertEqual(self.refusal({'root.olk': ROOT, 'Default.xbe': XBE_C, 'orig_Default.xbe': b'x' * 9}),
+                         'unrecognised Default.xbe (patched?) for the US release (sha1 %s, %s)'
+                         % (h(b'x' * 9), h(XBE_C)))
+
+    def test_lenient_takes_an_unknown_executable(self):
+        rel, _, xbe, unknown = releases.identify_lenient(self.image({'root.olk': ROOT, 'Default.xbe': XBE_C}), table=TABLE)
+        self.assertIs(rel, FAKE); self.assertEqual(xbe.read_all(), XBE_C); self.assertEqual(unknown, h(XBE_C))
+
+    def test_lenient_prefers_a_known_executable(self):
+        files = {'root.olk': ROOT, 'Default.xbe': XBE_B, 'orig_Default.xbe': XBE_C}
+        _, _, xbe, unknown = releases.identify_lenient(self.image(files), table=TABLE)
+        self.assertEqual(xbe.read_all(), XBE_B); self.assertIsNone(unknown)
+
+    def test_lenient_still_refuses_an_unknown_disc(self):
+        with self.assertRaises(releases.Refusal) as c:
+            releases.identify_lenient(self.image({'root.olk': b'other' * 9, 'Default.xbe': XBE_A}), table=TABLE)
+        self.assertIn('not a supported release', str(c.exception))
 
     def test_no_root(self):
         self.assertEqual(self.refusal({'Default.xbe': XBE_A}), 'not Soul Calibur II (no root.olk on the disc)')
@@ -55,6 +74,15 @@ class IdentifyTest(unittest.TestCase):
 
     def test_real_table_names(self):
         self.assertEqual([r.name for r in releases.RELEASES], ['PAL', 'US'])
+
+    def test_us_accepts_the_retail_executable(self):
+        # issue #30: the retail US disc's Default.xbe was refused because only a region-free copy was known
+        self.assertIn('3f6fc1c48f1beb4caff5ea50434feee828d1bda3', releases.US.xbe_sha1)
+
+    def test_media_patched_executables_accepted(self):
+        # issue #30: extract-xiso patches Default.xbe by default when converting an image
+        self.assertIn('9e4eb20b5500504e4923c0b8c50f6f01cd12b6a6', releases.US.xbe_sha1)
+        self.assertIn('67c8f6f45ee63d4796472236be8da8b40976f543', releases.PAL.xbe_sha1)
 
 
 if __name__ == '__main__':

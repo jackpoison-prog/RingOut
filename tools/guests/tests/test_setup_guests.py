@@ -135,6 +135,31 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.game)), ['files', 'guests', 'sys'])
         self.assertTrue(os.path.isfile(self.log))
 
+    # ---- an executable RingOut does not know: tried, with a warning
+    def unknown_xbe(self):
+        make_image(self.image, {'root.olk': XROOT, 'Default.xbe': b'XBEH-other' * 300})
+        return setup_guests.UNKNOWN_XBE % (H(b'XBEH-other' * 300), 'US')
+
+    def test_unknown_executable_is_tried_with_a_warning(self):
+        warning = self.unknown_xbe()
+        self.assertIn('MAY NOT WORK', warning)
+        self.assertEqual(self.run_(), (0, warning + '\nSpawn built'))
+        self.assertEqual(self.spawn(), b'NEW' * 1000)
+
+    def test_unknown_executable_check_image(self):
+        warning = self.unknown_xbe()
+        self.assertEqual(self.run_(check_only=True),
+                         (0, warning + '\nSpawn: US Xbox disc recognised (unknown executable)'))
+
+    def test_unknown_executable_that_fails_names_the_cause(self):
+        self.run_()
+        before = (self.spawn(), self.spawn('guests.json'))
+        warning = self.unknown_xbe()
+        code, msg = self.run_(build=Fake(fail=ValueError('descriptor of ID 0 does not convert')))
+        self.assertEqual((code, msg), (1, warning + '\nSpawn could not be built (details: %s)\n' % self.log
+                                       + 'The likely cause is the unknown Default.xbe above: this version of it is not usable.'))
+        self.assertEqual((self.spawn(), self.spawn('guests.json')), before)
+
     # ---- the guests' opening movies
     MOVIE = b'\x00\x00\x01\xba' + b'sofdec' * 900
 

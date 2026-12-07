@@ -5,6 +5,11 @@ This package contains NO game data and NO game code. You supply a
 GameCube disc image that you already have; the setup step extracts it
 and recompiles its executable on your machine.
 
+DISCS
+  The US disc (GRSEAF) is the supported one. The Japanese and PAL discs and
+  the community "Plus" mod are legacy: 2.0.2 is the last release tested and
+  tuned on them, so keep the 2.0.2 download if you play one of them.
+
 QUICK START
   1. Run  ./RingOut
   2. It asks for your disc image (.iso / .gcm / .nkit.iso / .rvz)
@@ -103,8 +108,12 @@ SPAWN (from your Xbox disc)
   own Xbox disc image:
       ./setup.sh --spawn /path/to/xbox.iso /path/to/your/disc.iso
       ./setup.sh --spawn /path/to/xbox.iso      (add him to this install)
-  The Xbox image can be the US or the PAL release (a region-free patched
-  copy is fine); any other disc is refused. It is read, never changed.
+  The Xbox image can be the US or the PAL release: a retail dump, a
+  region-free copy, or one converted by extract-xiso are all fine; any
+  other disc is refused. If its executable is a version RingOut does not
+  know, setup says so, tries anyway (it MAY NOT WORK) and changes nothing
+  if it fails; please post the SHA-1 it prints on issue #30. The image is
+  read, never changed.
   He needs the unmodified US GameCube game: remove any mods first. If the
   disc is refused or the build fails, setup asks whether to carry on
   without him (with -y it does), and nothing already installed is touched.
@@ -119,7 +128,10 @@ HEIHACHI (from your PS2 disc)
       ./setup.sh --heihachi /path/to/ps2.iso /path/to/your/disc.iso
   Both guests at once:
       ./setup.sh --spawn /path/to/xbox.iso --heihachi /path/to/ps2.iso /path/to/your/disc.iso
-  On Windows the first run offers to add them and asks for the disc images.
+  On Windows the first run asks for three disc images: your GameCube disc,
+  then your PS2 disc for Heihachi and your Xbox disc for Spawn (Cancel skips
+  either). Each disc is checked as soon as you pick it, and the next run
+  offers the same discs again.
   Later, use "Add guest fighters" in the Start menu (or run
   RingOut.exe --add-guests): it asks for your GameCube disc and theirs, and
   rebuilds the game. The same options from PowerShell in the game's folder

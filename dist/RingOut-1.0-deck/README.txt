@@ -19,6 +19,11 @@ on the Deck. That was wrong.)
            setup.sh gets both right if you pass --deck; it checks the result
            and tells you if it could not.
 
+DISCS
+  The US disc (GRSEAF) is the supported one. The Japanese and PAL discs and
+  the community "Plus" mod are legacy: 2.0.2 is the last release tested and
+  tuned on them, so keep the 2.0.2 download if you play one of them.
+
 GETTING YOUR GAME ONTO IT
   The recompiled module is derived from your own disc, so it cannot ship
   with this package. Produce it once on a desktop Linux machine using the

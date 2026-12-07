@@ -12,12 +12,18 @@
 #                (US GameCube disc only; see SPAWN and HEIHACHI in README.txt)
 #   -AddToSteam  add Ring Out to Steam at the end without asking (closing and
 #                restarting Steam if it is running). -NoSteam: do not offer it.
+#   -CheckOnly   check ONE disc image (the GameCube one, or -Spawn, or -Heihachi) and
+#                stop; nothing is built or changed. The launcher runs this right after
+#                each pick. Exit 0 usable, 2 usable but MAY NOT WORK (an executable
+#                RingOut does not know), anything else refused. -CheckReport <file>
+#                receives the message to show.
 #
 # Unlike the Linux build, the toolchain is bundled: toolchain\ carries clang,
 # lld, cmake and ninja, so there is nothing for you to install.
 
 [CmdletBinding()]
-param([Parameter(Position = 0)][string]$Iso, [string]$Spawn, [string]$Heihachi, [switch]$AddToSteam, [switch]$NoSteam)
+param([Parameter(Position = 0)][string]$Iso, [string]$Spawn, [string]$Heihachi, [switch]$AddToSteam, [switch]$NoSteam,
+      [switch]$CheckOnly, [string]$CheckReport)
 
 $ErrorActionPreference = 'Stop'
 $Here  = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -25,6 +31,69 @@ $Deps  = Join-Path $Here 'module-src\deps'
 $Tools = Join-Path $Here 'toolchain'
 
 function Die($msg) { Write-Host $msg -ForegroundColor Red; exit 1 }
+
+# Test-GcImage <path> -> $null when the GameCube image can be read, else the message to show.
+# Check the image BEFORE the long extract, and say something useful. dolrecomp
+# accepts only .iso and .wbfs, and wants a plain uncompressed image: it reads
+# the GameCube magic C2 33 9F 3D at offset 0x1C. A compressed image (NKit, RVZ
+# renamed to .iso) passes the extension test and then fails with a message that
+# does not explain what to do about it.
+function Test-GcImage([string]$Path) {
+$ext = [System.IO.Path]::GetExtension($Path).ToLowerInvariant()
+if ($ext -notin '.iso', '.wbfs') {
+    return @"
+'$ext' images cannot be read directly -- only .iso and .wbfs are supported.
+
+Convert it to a plain ISO first. In Dolphin: right-click the game ->
+Properties -> Convert File, choose format "ISO" with no compression.
+"@
+}
+if ($ext -eq '.iso') {
+    $fs = [System.IO.File]::OpenRead($Path)
+    try {
+        $hdr = New-Object byte[] 32
+        $null = $fs.Read($hdr, 0, 32)
+    } finally { $fs.Dispose() }
+    # Big-endian 0xC2339F3D at 0x1C.
+    if (-not ($hdr[0x1C] -eq 0xC2 -and $hdr[0x1D] -eq 0x33 -and
+              $hdr[0x1E] -eq 0x9F -and $hdr[0x1F] -eq 0x3D)) {
+        $id = -join ($hdr[0..5] | ForEach-Object { if ($_ -ge 32 -and $_ -lt 127) { [char]$_ } else { '.' } })
+        $sizeMB = [int]((Get-Item -LiteralPath $Path).Length / 1MB)
+        # A GameCube disc holds at most ~1.36 GB. Anything materially larger is
+        # a DVD -- the PS2 or Xbox release of the same game, which people pick
+        # by mistake because the filename looks right. Telling them to
+        # "decompress it in Dolphin" would be useless advice for that case.
+        if ($sizeMB -gt 1500) {
+            return @"
+That image is $sizeMB MB, which is too large to be a GameCube disc (max ~1400 MB).
+
+It is almost certainly the PlayStation 2 or Xbox release of the game. Those
+are the same game but a completely different console, and this port recompiles
+GameCube PowerPC code specifically -- it cannot use them.
+
+  disc id read: '$id'
+
+You need the GameCube version, around 1.0-1.4 GB, whose first six bytes are a
+disc id like GRSEAF.
+"@
+        }
+        return @"
+That .iso is not a plain GameCube disc image.
+
+The GameCube signature is missing from its header, which usually means the file
+is compressed -- an NKit image, or an RVZ/GCZ renamed to .iso. It has to be
+decompressed before it can be recompiled.
+
+  disc id read: '$id'
+  size:         $sizeMB MB
+
+In Dolphin: right-click the game -> Properties -> Convert File, choose
+format "ISO" and compression "None".
+"@
+    }
+}
+return $null
+}
 
 # The guests, from the player's own Xbox and PS2 disc images, as setup.sh: tools\guests\setup_guests.py
 # does the work and every check, and never touches the install unless the new archive is complete.
@@ -116,6 +185,51 @@ if (-not (Test-Path -LiteralPath $Python)) {
     $Python = if ($onPath) { $onPath.Source } else { $null }
 }
 
+# -CheckOnly: one image, checked now, so a wrong disc is found when it is picked rather than minutes
+# into the build. The guest check is setup_guests.py --check-image, the same one the build runs.
+if ($CheckOnly) {
+    $msg = ''; $rc = 0
+    if ($Spawn -or $Heihachi) {
+        if (-not $Python) {
+            $msg = 'The bundled Python is missing from toolchain\. Extract the release again.'; $rc = 1
+        } else {
+            $driver = Join-Path $Here 'tools\guests\setup_guests.py'
+            $kind = if ($Spawn) { '--spawn' } else { '--heihachi' }
+            $image = if ($Spawn) { $Spawn } else { $Heihachi }
+            New-Item -ItemType Directory -Force -Path (Join-Path $Here 'work') | Out-Null
+            # Continue: Windows PowerShell turns a native program's stderr into errors, and 'Stop'
+            # would end the script on the first line the driver prints there.
+            $oldPref = $ErrorActionPreference; $oldUtf8 = $env:PYTHONUTF8
+            $ErrorActionPreference = 'Continue'; $env:PYTHONUTF8 = '1'
+            try {
+                $msg = (& $Python $driver $kind $image --game (Join-Path $Here 'game') `
+                        --log (Join-Path $Here 'work\check.log') --check-image 2>&1 |
+                        ForEach-Object { "$_" }) -join "`n"
+                $rc = $LASTEXITCODE
+            } finally { $ErrorActionPreference = $oldPref; $env:PYTHONUTF8 = $oldUtf8 }
+            # 2 is reserved for MAY NOT WORK; Python itself exits 2 when it cannot run the driver.
+            if ($rc -eq 2) { $rc = 1 }
+            if ($rc -eq 0 -and $msg -match 'MAY NOT WORK') { $rc = 2 }
+        }
+    } else {
+        $msg = Test-GcImage $Iso
+        if ($msg) { $rc = 3 } else { $msg = '' }
+        # The picker takes the US disc only, as the Linux AppImage does: its first six bytes are
+        # the disc ID. (A disc given on the command line still builds as before.)
+        if ($rc -eq 0 -and [System.IO.Path]::GetExtension($Iso).ToLowerInvariant() -in '.iso', '.gcm') {
+            $fs = [System.IO.File]::OpenRead($Iso)
+            try { $hdr = New-Object byte[] 6; $null = $fs.Read($hdr, 0, 6) } finally { $fs.Dispose() }
+            $id = -join ($hdr | ForEach-Object { if (($_ -ge 48 -and $_ -le 57) -or ($_ -ge 65 -and $_ -le 90) -or ($_ -ge 97 -and $_ -le 122)) { [char]$_ } else { '?' } })
+            if ($id -cne 'GRSEAF') {
+                $msg = "This is not the US GameCube disc (found $id). RingOut needs GRSEAF."; $rc = 3
+            }
+        }
+    }
+    if ($CheckReport) { [System.IO.File]::WriteAllText($CheckReport, $msg.Trim(), (New-Object System.Text.UTF8Encoding $false)) }
+    else { Write-Host $msg }
+    exit $rc
+}
+
 $missing = @()
 if (-not $Clang)  { $missing += 'clang' }
 if (-not $Cmake)  { $missing += 'cmake' }
@@ -192,64 +306,9 @@ if ($Spawn -or $Heihachi) {
 }
 
 # --- 1/3 extract ----------------------------------------------------------
-# Check the image BEFORE the long extract, and say something useful. dolrecomp
-# accepts only .iso and .wbfs, and wants a plain uncompressed image: it reads
-# the GameCube magic C2 33 9F 3D at offset 0x1C. A compressed image (NKit, RVZ
-# renamed to .iso) passes the extension test and then fails with a message that
-# does not explain what to do about it.
-$ext = [System.IO.Path]::GetExtension($Iso).ToLowerInvariant()
-if ($ext -notin '.iso', '.wbfs') {
-    Die @"
-'$ext' images cannot be read directly -- only .iso and .wbfs are supported.
+$bad = Test-GcImage $Iso
+if ($bad) { Die $bad }
 
-Convert it to a plain ISO first. In Dolphin: right-click the game ->
-Properties -> Convert File, choose format "ISO" with no compression.
-"@
-}
-if ($ext -eq '.iso') {
-    $fs = [System.IO.File]::OpenRead($Iso)
-    try {
-        $hdr = New-Object byte[] 32
-        $null = $fs.Read($hdr, 0, 32)
-    } finally { $fs.Dispose() }
-    # Big-endian 0xC2339F3D at 0x1C.
-    if (-not ($hdr[0x1C] -eq 0xC2 -and $hdr[0x1D] -eq 0x33 -and
-              $hdr[0x1E] -eq 0x9F -and $hdr[0x1F] -eq 0x3D)) {
-        $id = -join ($hdr[0..5] | ForEach-Object { if ($_ -ge 32 -and $_ -lt 127) { [char]$_ } else { '.' } })
-        $sizeMB = [int]((Get-Item -LiteralPath $Iso).Length / 1MB)
-        # A GameCube disc holds at most ~1.36 GB. Anything materially larger is
-        # a DVD -- the PS2 or Xbox release of the same game, which people pick
-        # by mistake because the filename looks right. Telling them to
-        # "decompress it in Dolphin" would be useless advice for that case.
-        if ($sizeMB -gt 1500) {
-            Die @"
-That image is $sizeMB MB, which is too large to be a GameCube disc (max ~1400 MB).
-
-It is almost certainly the PlayStation 2 or Xbox release of the game. Those
-are the same game but a completely different console, and this port recompiles
-GameCube PowerPC code specifically -- it cannot use them.
-
-  disc id read: '$id'
-
-You need the GameCube version, around 1.0-1.4 GB, whose first six bytes are a
-disc id like GRSEAF.
-"@
-        }
-        Die @"
-That .iso is not a plain GameCube disc image.
-
-The GameCube signature is missing from its header, which usually means the file
-is compressed -- an NKit image, or an RVZ/GCZ renamed to .iso. It has to be
-decompressed before it can be recompiled.
-
-  disc id read: '$id'
-  size:         $sizeMB MB
-
-In Dolphin: right-click the game -> Properties -> Convert File, choose
-format "ISO" and compression "None".
-"@
-    }
-}
 
 Write-Host "==> 1/3  Extracting disc"
 $Game = Join-Path $Here 'game'
