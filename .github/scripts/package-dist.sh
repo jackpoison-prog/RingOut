@@ -6,6 +6,7 @@
 #
 # Env:
 #   OUT=dir       output directory (default dist/)
+#   STAGE_ONLY=1  stop after the checks and print STAGE=<dir> (package-appimage.sh)
 #   SKIP_SOURCE=1 stage without source/ (for a local test build ONLY -- a
 #                 published package without it breaks the GPL offer)
 #
@@ -337,6 +338,10 @@ echo "  no disc-derived content"
 # The privacy axis the checks above do not cover -- home paths, LAN addressing,
 # credentials, author emails in the source patches.
 "$REPO/.github/scripts/privacy-scan.sh" "$STAGE"
+
+# The AppImage (package-appimage.sh) wraps this same stage, checks and all, so the
+# two Linux packages can never carry different files.
+if [ "${STAGE_ONLY:-0}" = 1 ]; then echo "STAGE=$STAGE"; exit 0; fi
 
 # -X and TZ=UTC strip metadata that identifies the machine this was built on.
 # Info-ZIP otherwise records a 0x7875 extra field holding the builder's numeric

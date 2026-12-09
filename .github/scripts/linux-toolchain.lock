@@ -1,0 +1,14 @@
+# The Linux AppImage's toolchain: every download, pinned. name url sha256
+# LLVM 23.1.5 is the clang the shipped GRSEAF.clang23 profiles were trained with.
+# The Debian 12 (glibc 2.36) packages are the sysroot: the module's glibc floor.
+llvm      https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-Linux-X64.tar.xz f72edb0b36580ece7f52e23858f00c18fad4e87395ea7ad05d7e55c39f8fc78a
+cmake     https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-x86_64.tar.gz 83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d
+ninja     https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip 5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6
+deb       https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.36-9+deb12u14_amd64.deb ba4f88f73dbc3ae9055f3c20f4523bfdbaf1ad13ff95e258924f77d20b4fbedf
+deb       https://deb.debian.org/debian/pool/main/g/glibc/libc6-dev_2.36-9+deb12u14_amd64.deb 0218fc2befcd784c1b0c6292c0a137ce89fad054efaa579ad083bee0f2c01aae
+deb       https://deb.debian.org/debian/pool/main/l/linux/linux-libc-dev_6.1.176-1_amd64.deb 8bb258735b9dffbb111da778ebdd024750878e435ffd9dfcadcb6762ede6b4cf
+deb       https://deb.debian.org/debian/pool/main/g/gcc-12/libgcc-12-dev_12.2.0-14+deb12u1_amd64.deb d720259380a84f2ffc6fe516eff5cbe9c8a005138e8d6a5748747ba4b3404a82
+deb       https://deb.debian.org/debian/pool/main/g/gcc-12/libgcc-s1_12.2.0-14+deb12u1_amd64.deb 3016e62cb4b7cd8038822870601f5ed131befe942774d0f745622cc77d8a88f7
+# appimagetool and its static type-2 runtime (no libfuse2 needed) only publish rolling builds: pinned by hash.
+appimagetool     https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03
+appimage-runtime https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46

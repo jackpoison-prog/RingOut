@@ -77,8 +77,16 @@ WANT THE LAST 10-14%?  ./setup.sh --pgo
   You never have to do this. An unprofiled module is correct and plays
   fine; it is simply slower.
 
-ON A STEAM DECK?
-  Download RingOut-1.1-steamdeck-x86_64.zip instead -- it ships prebuilt
+ON A STEAM DECK, OR A LINUX WITHOUT BUILD TOOLS?
+  The easiest way is the AppImage, RingOut-<version>-x86_64.AppImage. It
+  carries its own clang 23, cmake and ninja, so nothing needs installing.
+  In Desktop Mode: make it executable (Properties, Permissions), double-click
+  it, choose the install folder, then your discs (US GameCube required; PS2
+  for Heihachi and Xbox for Spawn optional). It builds in a terminal window
+  and can add RingOut to Steam. Run it again to update or add a guest; your
+  saves and settings are kept. Without FUSE: --appimage-extract-and-run.
+
+  The other way: download RingOut-<version>-steamdeck-x86_64.zip -- it ships prebuilt
   binaries, because a stock SteamOS has no compiler and mounts /usr
   read-only, so out of the box nothing can be built on the device.
 
@@ -108,6 +116,8 @@ SPAWN (from your Xbox disc)
   own Xbox disc image:
       ./setup.sh --spawn /path/to/xbox.iso /path/to/your/disc.iso
       ./setup.sh --spawn /path/to/xbox.iso      (add him to this install)
+  The short form works once the game was built with a guest; the first
+  time, give your GameCube disc too (setup asks for it if needed).
   The Xbox image can be the US or the PAL release: a retail dump, a
   region-free copy, or one converted by extract-xiso are all fine; any
   other disc is refused. If its executable is a version RingOut does not
@@ -138,6 +148,7 @@ HEIHACHI (from your PS2 disc)
   are -Spawn and -Heihachi:
       .\setup.ps1 C:\path\to\your\disc.iso -Spawn C:\path\to\xbox.iso -Heihachi C:\path\to\ps2.iso
       .\setup.ps1 -Spawn C:\path\to\xbox.iso      (add him to this install)
+  As on Linux, the first time a guest is added needs your GameCube disc too.
   Everything above about Spawn holds for him too. A guest already
   installed is kept only when its image is given again: adding Heihachi to
   an install that has Spawn needs both --spawn and --heihachi.

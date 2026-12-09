@@ -63,9 +63,32 @@ download, so `<version>` below is that release's number:
 
 | | for | needs a toolchain? |
 | --- | --- | --- |
+| `RingOut-<version>-x86_64.AppImage` | **Steam Deck and any Linux (easiest)** | no — bundled |
 | `RingOut-<version>-linux-x86_64.zip` | desktop Linux | yes — compiles on your machine |
 | `RingOut-<version>-steamdeck-x86_64.zip` | Steam Deck / SteamOS | only to build a module |
 | `RingOut-<version>-windows-x64-setup.exe` / `-windows-x64.zip` | Windows (test build) | no — bundled |
+
+### The AppImage (Steam Deck and Linux)
+
+The simplest way in, on the Deck or any x86_64 Linux. It brings its own
+compiler (clang 23), cmake and ninja, so you install nothing first; on the Deck
+use Desktop Mode.
+
+1. Download `RingOut-<version>-x86_64.AppImage`, then make it executable: right
+   click, Properties, Permissions, "Is executable" (or `chmod +x` it).
+2. Double-click it. It asks where to install (`~/Applications/RingOut` by
+   default), then for your discs, one at a time: the **US GameCube** disc
+   (required), then the **PS2** disc for Heihachi and the **Xbox** disc for Spawn
+   (both optional: cancel to skip). Each disc is checked as soon as you pick it.
+3. It asks whether to add RingOut to Steam, then builds in a terminal window
+   (several minutes, once). Start it from the install folder's `RingOut`, or
+   from Steam in Game Mode.
+
+Run the AppImage again to update an install or add a guest disc: your saves,
+settings, replays and screenshots are kept. On a system without FUSE, run it
+with `--appimage-extract-and-run`.
+
+### The zips
 
 The Deck package ships no module, so you build one and copy `game/` and
 `bin/gGRSEAF_recomp.so` into it. You can do that **on the Deck itself** — download

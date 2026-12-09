@@ -1,0 +1,8 @@
+#!/bin/bash
+# The RingOut AppImage: an installer. It copies RingOut and its build tools into a
+# folder you choose, asks for your disc images, and recompiles the game there.
+APPDIR="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+export APPDIR
+source "$APPDIR/ui.sh"
+source "$APPDIR/installer.sh"
+installer_main "$@"

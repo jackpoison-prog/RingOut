@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=RingOut installer
+Comment=Install RingOut from your own Soulcalibur II discs
+Exec=AppRun
+Icon=ringout
+Terminal=false
+Categories=Game;

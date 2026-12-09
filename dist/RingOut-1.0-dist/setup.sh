@@ -71,6 +71,17 @@ runtime_path() {
     if [ "$1" = Darwin ]; then echo "$2/RingOut.app/Contents/MacOS/moderngekko-run"
     else echo "$2/bin/moderngekko-run"; fi
 }
+# A toolchain/ beside this script (the macOS package; the Linux AppImage's install)
+# is the only compiler used: a system clang of another version cannot read the
+# shipped profiles, and system headers from another glibc would change the
+# module's floor. One candidate per line, so a path with a space stays whole.
+bundled_toolchain() {
+    if [ -x "$1/toolchain/bin/clang" ]; then echo "$1/toolchain/bin"; fi
+}
+compiler_candidates() {
+    if [ -n "$(bundled_toolchain "$2")" ] || [ "$1" = Darwin ]; then echo "$2/toolchain/bin/clang"
+    else printf '%s\n' clang gcc cc; fi
+}
 cpu_count() {
     nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4
 }
@@ -202,6 +213,13 @@ if [ "$OS" = Darwin ]; then
     fi
     export SDKROOT
 fi
+# The Linux AppImage installs one too: clang 23 with a Debian 12 sysroot, cmake
+# and ninja, for systems (SteamOS) that have no build tools or headers at all.
+BUNDLED_TOOLCHAIN=""
+if [ "$OS" != Darwin ] && [ -n "$(bundled_toolchain "$HERE")" ]; then
+    BUNDLED_TOOLCHAIN="$(bundled_toolchain "$HERE")"
+    export PATH="$BUNDLED_TOOLCHAIN:$PATH"
+fi
 
 # --spawn or --heihachi with no GameCube disc: only them, into the install already here.
 if [ -n "$SPAWN_IMAGE$HEIHACHI_IMAGE" ] && [ -z "$ISO" ] && [ "$CHECK_TOOLCHAIN" != 1 ]; then
@@ -285,9 +303,8 @@ cat > "$_probe/probe.c" <<'EOF'
 #include <stdlib.h>
 int main(void) { return (int)strlen(""); }
 EOF
-CANDIDATES="clang gcc cc"
-[ "$OS" = Darwin ] && CANDIDATES="$HERE/toolchain/bin/clang"
-for candidate in $CANDIDATES; do
+mapfile -t CANDIDATES < <(compiler_candidates "$OS" "$HERE")
+for candidate in "${CANDIDATES[@]}"; do
     command -v "$candidate" >/dev/null || continue
     if "$candidate" "$_probe/probe.c" -o "$_probe/probe" >/dev/null 2>&1; then
         CC="$(command -v "$candidate")"
@@ -296,6 +313,13 @@ for candidate in $CANDIDATES; do
 done
 rm -rf "$_probe"
 
+if [ -z "$CC" ] && [ -n "$BUNDLED_TOOLCHAIN" ]; then
+    # Not the system's fault, so not the system's advice: the bundled toolchain is broken.
+    echo
+    echo "The compiler that came with RingOut ($BUNDLED_TOOLCHAIN) cannot compile a"
+    echo "trivial program. The install is damaged: run the RingOut AppImage again."
+    exit 1
+fi
 if [ -z "$CC" ]; then
     echo
     echo "A C compiler is installed but cannot compile a trivial program --"
@@ -349,6 +373,7 @@ esac
 echo
 echo "==> Preflight"
 row "compiler" "$("$CC" --version 2>&1 | head -1 | cut -c1-26)" "OK"
+[ -n "$BUNDLED_TOOLCHAIN" ] && row "toolchain" "bundled clang $("$CC" -dumpversion 2>/dev/null | cut -d. -f1)" "OK"
 row "cmake" "$(cmake --version 2>/dev/null | head -1 | cut -d' ' -f3)" "OK"
 row "ninja" "$(ninja --version 2>/dev/null)" "OK"
 FREE_GB="$(df -Pk "$HERE" 2>/dev/null | awk 'NR==2 {print int($4/1048576)}')"
