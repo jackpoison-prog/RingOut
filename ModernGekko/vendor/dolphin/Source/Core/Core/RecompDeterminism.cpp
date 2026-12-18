@@ -51,6 +51,9 @@ struct Config
   // says where, and an address is what turns a divergence into a subsystem.
   std::string dump_path;
   u64 dump_frame = 0;
+  // RINGOUT_DETERMINISM_SHOTS=f1,f2,...: the renderer's own screenshot (F9's) at those frames,
+  // named f<frame>.png in the user dir's ScreenShots folder. Needs no desktop capture.
+  std::vector<u64> shots;
 
   // Write watch on one guest address, reported by the StaticRecomp core from
   // the module's write journal. Capped, because an address that turns out to be
@@ -217,6 +220,14 @@ Config& GetConfig()
       result.dump_path = dump;
       if (const char* const frame = std::getenv("RINGOUT_DETERMINISM_DUMP_FRAME"))
         result.dump_frame = std::strtoull(frame, nullptr, 10);
+    }
+
+    if (const char* const shots = std::getenv("RINGOUT_DETERMINISM_SHOTS"))
+    {
+      std::stringstream list(shots);
+      for (std::string item; std::getline(list, item, ',');)
+        if (!item.empty())
+          result.shots.push_back(std::strtoull(item.c_str(), nullptr, 10));
     }
 
     if (const char* const watch = std::getenv("RINGOUT_DETERMINISM_WATCH"))
@@ -554,6 +565,9 @@ void OnFrame(Core::System& system)
   // describe identical state. Raw main RAM with no header: the file offset is
   // the offset into RAM, which makes the guest address 0x80000000 + offset and
   // lets cmp do the comparison without a tool of our own.
+  if (std::find(config.shots.begin(), config.shots.end(), s_frame) != config.shots.end())
+    Core::SaveScreenShot("f" + std::to_string(s_frame));
+
   if (!config.dump_path.empty() && s_frame == config.dump_frame)
   {
     if (std::FILE* const dump = std::fopen(config.dump_path.c_str(), "wb"))

@@ -45,6 +45,7 @@
 #include "Core/Movie.h"
 #include "Core/NetPlay/NetPlayProto.h"
 #include "Core/PowerPC/PowerPC.h"
+#include "Core/PowerPC/StaticRecomp/StaticRecompCore.h"
 #include "Core/System.h"
 
 #include "UICommon/UICommon.h"
@@ -254,6 +255,10 @@ bool LoadFromBuffer(Core::System& system, std::span<u8> buffer)
   u8* ptr = buffer.data();
   PointerWrap p(&ptr, buffer.size(), PointerWrap::Mode::Read);
   DoState(system, p);
+  // The in-game Video Settings pages keep bookkeeping about guest RAM; it follows the RAM
+  // just loaded (writes nothing, so replays and rollback are unaffected).
+  if (p.IsReadMode() && g_static_recomp_core != nullptr)
+    g_static_recomp_core->OnStateLoaded();
   return p.IsReadMode();
 }
 

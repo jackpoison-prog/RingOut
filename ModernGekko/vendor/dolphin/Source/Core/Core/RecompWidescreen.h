@@ -54,4 +54,8 @@ void NoteMovieFrame();
 
 // CPU thread, once per emulated frame.
 void OnFrame(Core::System& system);
+
+// While held, OnFrame leaves the game's Screen Ratio as the player set it on the game's own
+// page, until the host thread has adopted it into the setting (RecompMenu::HostTick).
+void HoldGameRatio(bool hold);
 }  // namespace RecompWidescreen

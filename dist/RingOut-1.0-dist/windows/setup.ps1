@@ -364,6 +364,11 @@ if ('GRSEAF', 'GRSEPS' -contains $DiscId) {
         # The game's render-list layer and item functions, hooked under a wide
         # screen shape (StaticRecompRenderLayerHook.h); gated, as setup.sh.
         '--gated-pc', '0x80020348', '--gated-pc', '0x8001F804',
+        # The game's screen setter and menu page setter, gate group 3: the in-game Video Settings
+        # pages. Gated, not --dispatch-pc: dispatch points cost +18.5% cycles in gameplay.
+        '--gated-pc', '0x801325E0@3', '--gated-pc', '0x80133D44@3',
+        # MODE SELECT's set-up and input block, gate group 3 too: EXIT GAME.
+        '--gated-pc', '0x80128FF4@3', '--gated-pc', '0x80129D38@3',
         # --self-calls, as setup.sh: a call within the same chunk is native too
         # (-5.8% CPU cycles on top, with its own retrained profile).
         '--self-calls')

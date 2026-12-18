@@ -4,6 +4,7 @@
 #include "Core/RecompWidescreen.h"
 
 #include <atomic>
+#include <cstring>
 #include <optional>
 #include <string>
 
@@ -91,6 +92,11 @@ bool GuestWritesAllowed(Core::System& system)
 // Set by OnFrame when this disc's constants held none of our shapes: a build
 // the table was not taken from. Host thread reads it for the menu.
 std::atomic<bool> s_foreign_build{false};
+std::atomic<bool> s_hold_game_ratio{false};
+
+// The game's current-screen word and its Screen Ratio page (US only; RecompOptionsMenuUS.h).
+constexpr u32 kUsScreenWord = 0x80401C88;
+constexpr u32 kUsScreenRatioScreen = 0x1D;
 
 // CPU thread only (the movie hook and OnFrame both run there).
 RecompScreenShape::MovieGate s_movie_gate;
@@ -186,6 +192,11 @@ bool CycleShape(int direction)
   return true;
 }
 
+void HoldGameRatio(bool hold)
+{
+  s_hold_game_ratio.store(hold, std::memory_order_relaxed);
+}
+
 void NoteMovieFrame()
 {
   s_movie_gate.Note();
@@ -235,6 +246,16 @@ void OnFrame(Core::System& system)
 
   bool game_wide = memory.Read_U8(object + kFlagOffset) != 0;
   const bool want = Config::Get(Config::GFX_NATIVE_WIDESCREEN);
+
+  // The player is choosing on the game's own Screen Ratio page, or that choice is on its
+  // way into the setting: leave it. Not under 4:3, where the row stays locked to 4:3.
+  const bool on_ratio_page = std::strcmp(layout->game_id, "GRSEAF") == 0 &&
+                             memory.Read_U32(kUsScreenWord) == kUsScreenRatioScreen;
+  if ((on_ratio_page || s_hold_game_ratio.load(std::memory_order_relaxed)) &&
+      Config::GetBase(Config::GFX_ASPECT_RATIO) != AspectMode::ForceStandard)
+  {
+    game_wide = want;  // skip the sync below; screen shapes still follow the setting
+  }
 
   // Only on a mismatch, never as a per-frame poke. The save load rewrites the
   // flag from the card during boot, so this also runs once after that.

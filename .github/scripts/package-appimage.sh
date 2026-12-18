@@ -9,14 +9,14 @@
 # Env:
 #   OUT=dir        output directory (default dist/)
 #   TOOLCHAIN=dir  reuse a built toolchain/ instead of building one
-#   CACHE=dir      downloads (default /mnt/hermes/ringout-work/toolchain-cache)
+#   CACHE=dir      downloads (default ~/.cache/ringout/toolchain-cache)
 #   SKIP_SOURCE=1  passed to package-dist.sh (local test builds ONLY)
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 S="$REPO/.github/scripts"
 OUT="${OUT:-$REPO/dist}"
-CACHE="${CACHE:-/mnt/hermes/ringout-work/toolchain-cache}"
+CACHE="${CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ringout/toolchain-cache}"
 VERSION="${VERSION:-$(cat "$REPO/VERSION")}"
 APPIMAGE="$OUT/RingOut-$VERSION-x86_64.AppImage"
 WORK="$OUT/_appimage-stage"

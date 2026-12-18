@@ -621,7 +621,8 @@ if(BUILD_TESTING)
     # and setup.ps1 pass: a hooked PC that is not a dispatch point never fires.
     add_executable(moderngekko_fmv_hooks_test tests/fmv_hooks_test.cpp)
     target_include_directories(moderngekko_fmv_hooks_test PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/vendor/dolphin/Source/Core/Core/PowerPC/StaticRecomp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/vendor/dolphin/Source/Core/Core/PowerPC/StaticRecomp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/vendor/dolphin/Source/Core/Core")
     target_compile_features(moderngekko_fmv_hooks_test PRIVATE cxx_std_17)
     target_compile_definitions(moderngekko_fmv_hooks_test PRIVATE
         RINGOUT_SETUP_SH="${CMAKE_CURRENT_SOURCE_DIR}/../dist/RingOut-1.0-dist/setup.sh"
@@ -635,6 +636,14 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/vendor/dolphin/Source/Core/Core")
     target_compile_features(moderngekko_screen_shape_test PRIVATE cxx_std_17)
     add_test(NAME moderngekko.screen_shape COMMAND moderngekko_screen_shape_test)
+
+    # In-game settings pages: guest row records and element lists in the game's own
+    # format (RecompOptionsPages.h, no Dolphin dependencies).
+    add_executable(moderngekko_options_pages_test tests/options_pages_test.cpp)
+    target_include_directories(moderngekko_options_pages_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/vendor/dolphin/Source/Core/Core")
+    target_compile_features(moderngekko_options_pages_test PRIVATE cxx_std_17)
+    add_test(NAME moderngekko.options_pages COMMAND moderngekko_options_pages_test)
 
     # The Steam Deck's own controls: which pads move onto them and how their
     # bindings are renamed (deck_native_pad.hpp, no Dolphin dependencies).

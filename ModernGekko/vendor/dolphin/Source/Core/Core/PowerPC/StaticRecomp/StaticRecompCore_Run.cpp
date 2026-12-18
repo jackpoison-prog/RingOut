@@ -14,6 +14,8 @@
 #include "Core/HW/ProcessorInterface.h"
 #include "VideoCommon/RecompLayerMarkers.h"
 #include "VideoCommon/RecompOrthoSqueeze.h"
+#include "VideoCommon/RecompMenu.h"
+#include "Core/Movie.h"
 #include "Core/HW/CPU.h"
 #include "Common/FileUtil.h"
 #include "Common/IOFile.h"
@@ -495,6 +497,121 @@ static bool FmvTakeoverAllowed()
   return true;
 }
 
+namespace
+{
+RecompOptionsMenu::PageSource OptionsPage(RecompMenu::SettingsPage page)
+{
+  return {[page] {
+            std::vector<RecompOptionsPages::RowSpec> out;
+            for (const RecompMenu::PageRow& r : RecompMenu::PageRows(page))
+              out.push_back({r.label, r.values, r.help, r.current});
+            return out;
+          },
+          // Applied on the host thread (RecompMenu::HostTick): Video can switch fullscreen.
+          [page](const std::vector<int>& opened, const std::vector<int>& closed) {
+            RecompMenu::QueuePageApply(page, opened, closed);
+          }};
+}
+
+RecompOptionsMenu::Rows OptionsRows()
+{
+  return {OptionsPage(RecompMenu::SettingsPage::Video), OptionsPage(RecompMenu::SettingsPage::Audio),
+          [] { return RecompMenu::GameScreenRatioLocked(); },
+          [](bool wide) { RecompMenu::QueueGameScreenRatio(wide); }};
+}
+}  // namespace
+
+bool StaticRecompCore::OptionsLocked() const
+{
+  const auto& movie = m_system.GetMovie();
+  return NetPlay::IsNetPlayRunning() || movie.IsRecordingInput() || movie.IsPlayingInput();
+}
+
+RecompOptionsMenu::Memory StaticRecompCore::OptionsMemory()
+{
+  return {[this](u32 a) { return GuestRead32(a); }, [this](u32 a, u32 v) { GuestWrite32(a, v); }};
+}
+
+namespace
+{
+// "[options] Audio Settings page opened" when the open page changes (any path).
+void LogOptionsPage(RecompOptionsMenu::OpenPage before, RecompOptionsMenu::OpenPage after)
+{
+  using RecompOptionsMenu::OpenPage;
+  if (before == after)
+    return;
+  const auto name = [](OpenPage p) {
+    return p == OpenPage::Audio ? "Audio Settings" : p == OpenPage::Quit ? "Quit Game" : "Video Settings";
+  };
+  if (before != OpenPage::None)
+    std::fprintf(stderr, "[options] %s page closed\n", name(before));
+  if (after != OpenPage::None)
+    std::fprintf(stderr, "[options] %s page opened\n", name(after));
+}
+}  // namespace
+
+void StaticRecompCore::OnSetScreenHook(u32 new_screen)
+{
+  const auto before = m_options_menu.Page();
+  m_options_menu.OnSetScreen(m_game_id.c_str(), new_screen, OptionsLocked(), OptionsMemory(),
+                             OptionsRows());
+  LogOptionsPage(before, m_options_menu.Page());
+}
+
+// Going back from a page we pushed (pause or Sound Settings) pops it without the setter.
+void StaticRecompCore::OnOptionsFrame()
+{
+  const auto before = m_options_menu.Page();
+  if (before == RecompOptionsMenu::OpenPage::None)
+    return;
+  m_options_menu.OnFrame(m_game_id.c_str(), OptionsLocked(), OptionsMemory(), OptionsRows());
+  LogOptionsPage(before, m_options_menu.Page());
+}
+
+void StaticRecompCore::OnStateLoaded()
+{
+  if (m_game_id != "GRSEAF")
+    return;
+  m_options_menu.OnStateLoaded(OptionsMemory(), OptionsRows());
+}
+
+void StaticRecompCore::OnSetPageHook(u32 menu, u32 new_page)
+{
+  const auto before = m_options_menu.Page();
+  m_options_menu.OnSetPage(m_game_id.c_str(), menu, new_page, OptionsLocked(), OptionsMemory(),
+                           OptionsRows());
+  LogOptionsPage(before, m_options_menu.Page());
+  if (m_options_menu.QuitRequested())
+  {
+    std::fprintf(stderr, "[options] quit requested\n");
+    RecompMenu::QueueQuit();
+  }
+}
+
+// MODE SELECT set up (once per visit): EXIT GAME after Options.
+void StaticRecompCore::OnModeSelectInitHook()
+{
+  if (m_options_menu.OnModeSelectInit(m_game_id.c_str(), OptionsLocked(), OptionsMemory(), OptionsRows()))
+  {
+    static bool logged = false;
+    if (!logged)
+      std::fprintf(stderr, "[options] MODE SELECT: Exit Game added\n");
+    logged = true;
+  }
+}
+
+// MODE SELECT's input block (frames the cursor did not move): EXIT GAME opens QUIT GAME, whose
+// confirm quits.
+void StaticRecompCore::OnModeSelectInputHook()
+{
+  m_options_menu.OnModeSelectInput(m_game_id.c_str(), OptionsLocked(), OptionsMemory(), m_guest.gpr[13]);
+  if (m_options_menu.QuitRequested())
+  {
+    std::fprintf(stderr, "[options] quit requested (MODE SELECT)\n");
+    RecompMenu::QueueQuit();
+  }
+}
+
 void StaticRecompCore::OnFmvStartAfs(u32 fno, u32 patid, u32 handle)
 {
   if (!FmvTakeoverAllowed())
@@ -855,6 +972,10 @@ void StaticRecompCore::Run()
   // writer, so they cannot change while Run() is on the stack.
   const StaticRecompFmvHookPcs fmv = m_fmv_pcs;
   const StaticRecompRenderLayerHooks layer = m_layer_hooks;
+  const u32 options_pc = m_options_pc;
+  const u32 page_pc = m_page_pc;
+  const u32 modesel_init_pc = m_modesel_init_pc;
+  const u32 modesel_input_pc = m_modesel_input_pc;
 
   u32 game_id_check = 0;
   while (*state_ptr == CPU::State::Running)
@@ -905,6 +1026,8 @@ void StaticRecompCore::Run()
           // RINGOUT_SPAWN_WATCH=1 arms them for every fighter, to log arrivals.
           m_spawn_gate_on = m_spawn_watch || RecompGuest::SitesArmed();
           arm |= m_spawn_gate_on ? 6u : 0u;
+          // The in-game Video Settings hooks: their own group, always armed on the US disc.
+          arm |= options_pc != 0xFFFFFFFFu ? 1u << RecompOptionsMenuUS::kGateGroup : 0u;
           *m_gate_armed = arm;
         }
         do
@@ -940,6 +1063,15 @@ void StaticRecompCore::Run()
           // gameplay pays almost nothing per dispatch. The PCs are per disc
           // (StaticRecompFmvHooks.h); on a disc with none they are unset and
           // never match.
+          // The game's screen setter (menus only): the in-game Video Settings page.
+          if (m_guest.pc == options_pc)
+            OnSetScreenHook(m_guest.gpr[3]);
+          else if (m_guest.pc == page_pc)
+            OnSetPageHook(m_guest.gpr[3], m_guest.gpr[4]);
+          else if (m_guest.pc == modesel_input_pc)
+            OnModeSelectInputHook();
+          else if (m_guest.pc == modesel_init_pc)
+            OnModeSelectInitHook();
           if (m_guest.pc == fmv.start_afs)  // mwPlyStartAfs(r3=handle,r4=patid,r5=fno)
             OnFmvStartAfs(m_guest.gpr[5], m_guest.gpr[4], m_guest.gpr[3]);
           // Movies show at 16:9, not stretched, whichever decoder plays them.
@@ -1047,7 +1179,9 @@ void StaticRecompCore::Run()
           // Armed, a gated layer hook returned here to have its hook run (above);
           // the bypass lets this one entry through its gate.
           bool gate_entry =
-              m_gate_on && (m_guest.pc == layer.layer_pc || m_guest.pc == layer.item_pc);
+              (m_gate_on && (m_guest.pc == layer.layer_pc || m_guest.pc == layer.item_pc)) ||
+              m_guest.pc == options_pc || m_guest.pc == page_pc ||
+              m_guest.pc == modesel_input_pc || m_guest.pc == modesel_init_pc;
           if (m_spawn_gate_on)
           {
             // A guest's site: give this decision the case of the fighter he

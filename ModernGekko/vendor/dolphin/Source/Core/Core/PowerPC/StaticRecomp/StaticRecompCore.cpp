@@ -433,6 +433,11 @@ void StaticRecompCore::LoadModule()
     // not yet playtested with the native movie player (none today).
     const bool unplaytested = std::getenv("STATICRECOMP_FMV_UNPLAYTESTED") != nullptr;
     m_fmv_pcs = StaticRecompFindFmvHooks(desc->game_id, unplaytested);
+    m_game_id = desc->game_id ? desc->game_id : "";
+    m_options_pc = m_game_id == "GRSEAF" ? RecompOptionsMenuUS::kSetScreenPc : 0xFFFFFFFFu;
+    m_page_pc = m_game_id == "GRSEAF" ? RecompOptionsMenuUS::kSetPagePc : 0xFFFFFFFFu;
+    m_modesel_init_pc = m_game_id == "GRSEAF" ? RecompOptionsMenuUS::kModeSelectInitPc : 0xFFFFFFFFu;
+    m_modesel_input_pc = m_game_id == "GRSEAF" ? RecompOptionsMenuUS::kModeSelectInputPc : 0xFFFFFFFFu;
     NOTICE_LOG_FMT(POWERPC, "StaticRecomp: FMV hooks for {}: {}", desc->game_id,
                    m_fmv_pcs.start_afs != kStaticRecompNoFmvHook ? fmt::format("mwPlyStartAfs at {:#010x}",
                                                      m_fmv_pcs.start_afs) :

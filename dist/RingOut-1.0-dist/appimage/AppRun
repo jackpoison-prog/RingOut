@@ -5,4 +5,12 @@ APPDIR="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
 export APPDIR
 source "$APPDIR/ui.sh"
 source "$APPDIR/installer.sh"
-installer_main "$@"
+# Double-clicked on a desktop without kdialog or zenity: the questions are terminal
+# prompts, so ask them in a terminal window instead of reading from nowhere.
+if needs_terminal_window && relaunch_in_terminal "$APPDIR/AppRun" "$@"; then exit 0; fi
+rc=0; installer_main "$@" || rc=$?
+if [ -n "${RINGOUT_IN_TERMINAL:-}" ]; then
+    printf '\nPress Enter to close this window.' >&2
+    read -r _ || true
+fi
+exit "$rc"

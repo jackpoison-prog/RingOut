@@ -134,6 +134,17 @@ check "konsole first" "konsole --nofork -e" "$(PATH="$T/terms both" pick_termina
 check "xterm alone"   "xterm -e"            "$(PATH="$T/terms xterm" pick_terminal)"
 check "no terminal"   ""                    "$(PATH="$T/terms none" pick_terminal)"
 
+# ---- double-clicked with no dialog program: the prompts move to a terminal window
+ntw() { needs_terminal_window </dev/null && echo yes || echo no; }
+check "desktop, no dialogs: window"   "yes" "$(DISPLAY=:9 RINGOUT_UI=tty ntw)"
+check "desktop, kdialog: no window"   "no"  "$(DISPLAY=:9 RINGOUT_UI=kdialog ntw)"
+check "no desktop: no window"         "no"  "$(env -u DISPLAY -u WAYLAND_DISPLAY RINGOUT_UI=tty bash -c "source '$A/ui.sh'; RINGOUT_INSTALLER_LIB=1 source '$A/installer.sh'; needs_terminal_window </dev/null && echo yes || echo no")"
+check "already relaunched: no window" "no"  "$(DISPLAY=:9 RINGOUT_UI=tty RINGOUT_IN_TERMINAL=1 ntw)"
+printf '#!/bin/sh\nprintf "%%s|" "$RINGOUT_IN_TERMINAL" "$@" > "%s/relaunched"\n' "$T" > "$T/terms xterm/xterm"
+PATH="$T/terms xterm" relaunch_in_terminal "$T/App Run" "an arg"; check "relaunch: ok" "0" "$?"
+check "relaunch: xterm runs AppRun, marked" "1|-e|$T/App Run|an arg|" "$(cat "$T/relaunched")"
+PATH="$T/terms none" relaunch_in_terminal "$T/App Run"; check "relaunch: no terminal program" "1" "$?"
+
 # ---- build-step.sh: setup.sh's status reaches the installer, the paths arrive whole
 B="$T/Build Install"; mkdir -p "$B"
 printf '#!/bin/bash\nprintf "%%s|" "$@" > "%s/args"\nexit 7\n' "$T" > "$B/setup.sh"; chmod +x "$B/setup.sh"

@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 // ImGui's own type, declared here so this header does not pull in imgui.h.
 struct ImFont;
@@ -82,4 +83,39 @@ void ScheduleAutoResumeLoad();
 // The file this session is recording to or playing back, so the REPLAYS tab can
 // name it. The movie system knows the mode but never the filename.
 void SetActiveReplay(std::string name);
+
+// The in-game settings pages (the game's own Options menu and fight pause,
+// RecompOptionsMenu): Video Settings shows this menu's VIDEO settings, Audio Settings its AUDIO
+// ones, so the two always agree. `values` are every value the row can take, in step order;
+// `current` indexes them.
+enum class SettingsPage
+{
+  Video,
+  Audio,
+};
+struct PageRow
+{
+  std::string label;
+  std::vector<std::string> values;
+  std::string help;
+  int current = 0;
+};
+std::vector<PageRow> PageRows(SettingsPage page);
+
+// Applies a page the player has left: only rows whose index differs between `opened` and
+// `closed` are changed (stepped through the same code as this menu's arrows), so a value
+// changed here while the page was open is kept. Saves the config. True if anything changed.
+bool ApplyPageRows(SettingsPage page, const std::vector<int>& opened,
+                   const std::vector<int>& closed);
+
+// For the CPU thread (the page closes inside the game's code): ApplyPageRows runs at the next
+// HostTick, on the host thread, because Video may switch fullscreen.
+void QueuePageApply(SettingsPage page, std::vector<int> opened, std::vector<int> closed);
+// The game's QUIT GAME was confirmed (CPU thread); the next HostTick quits the way the menu's
+// Quit Game row does (Auto-Resume save first when enabled). Once per process.
+void QueueQuit();
+// The game's own Screen Ratio page: the 4:3 lock, and the player's choice when they leave
+// it, adopted into RingOut's widescreen setting on the host thread.
+bool GameScreenRatioLocked();
+void QueueGameScreenRatio(bool wide);
 }  // namespace RecompMenu

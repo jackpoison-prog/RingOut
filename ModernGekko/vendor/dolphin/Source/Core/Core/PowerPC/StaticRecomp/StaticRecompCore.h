@@ -15,6 +15,7 @@
 #include "Core/PowerPC/JitCommon/JitCache.h"
 #include "Core/PowerPC/StaticRecomp/StaticRecompABI.h"
 #include "Core/PowerPC/StaticRecomp/StaticRecompFmvHooks.h"
+#include "Core/RecompOptionsMenu.h"
 #include "Core/PowerPC/StaticRecomp/StaticRecompRenderLayerHook.h"
 #include "Core/PowerPC/StaticRecomp/StaticRecompModuleSource.h"
 #include "Core/RecompDeterminism.h"
@@ -150,6 +151,19 @@ private:
   // FMV HLE: called when the guest invokes mwPlyStartAfs (a Sofdec movie
   // start). fno is the AFS file number = which movie in movie.afs.
   void OnFmvStartAfs(u32 fno, u32 patid, u32 handle);
+  // The game's screen setter on the US disc: the in-game Video Settings page (RecompOptionsMenu.h).
+  void OnSetScreenHook(u32 new_screen);
+  void OnSetPageHook(u32 menu, u32 new_page);
+  void OnModeSelectInitHook();
+  void OnModeSelectInputHook();
+public:
+  // Once per emulated frame on the CPU thread (Core::FrameUpdateOnCPUThread).
+  void OnOptionsFrame();
+  // After a savestate load (State::LoadFromBuffer, CPU thread).
+  void OnStateLoaded();
+private:
+  bool OptionsLocked() const;
+  RecompOptionsMenu::Memory OptionsMemory();
   void OnFmvExecObserve(u32 handle);
   void OnFmvGetFrm(u32 handle, u32 desc);
   void OnFmvCnvFrm(u32 handle, u32 desc, u32 dst);
@@ -212,6 +226,15 @@ private:
   // The scene-effect hooks for m_module's disc (all unset without a row), and
   // the run loop's view of them: the layer last drawn and the last marker sent.
   StaticRecompRenderLayerHooks m_layer_hooks;
+  // The in-game Video Settings page: the hook PC (unset, never matches, off the US disc),
+  // the disc it was loaded for and the page's state.
+  u32 m_options_pc = 0xFFFFFFFFu;
+  u32 m_page_pc = 0xFFFFFFFFu;
+  // MODE SELECT's EXIT GAME: its set-up and input hooks (unset off the US disc).
+  u32 m_modesel_init_pc = 0xFFFFFFFFu;
+  u32 m_modesel_input_pc = 0xFFFFFFFFu;
+  std::string m_game_id;
+  RecompOptionsMenu::State m_options_menu;
   u32 m_render_layer = 0;
   bool m_scene_effect_marked = false;
   // Those hooks as DolRecomp --gated-pc (module_export.c): the module's gate,

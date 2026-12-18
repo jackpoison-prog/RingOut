@@ -171,6 +171,12 @@ packaging now fails if the two disagree.)
   the original is restored from your own disc image on request
 - **In-game overlay**: pause menu with staged settings and Reset Game; Video, Audio,
   System, Controls, Cheats and Mods tabs
+- **Settings and Quit in the game's own menus** (US disc), so a controller is
+  all you need: **Video Settings** on Options → Display Settings and **Audio
+  Settings** on Options → Sound Settings, both also in the fight pause's OPTIONS;
+  **EXIT GAME** in MODE SELECT and **QUIT GAME** in the fight pause close RingOut.
+  Hidden during netplay and replays. An install from before 2.1 needs its setup
+  run again to get them
 - **Full controller remapping**
 - **Match replays** — a **REPLAYS** tab in the pause menu: Start Recording, or
   pick a saved replay to play it back, with **Enter**. A blinking `REC` sits in

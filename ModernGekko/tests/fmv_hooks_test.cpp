@@ -8,6 +8,7 @@
 
 #include "StaticRecompFmvHooks.h"
 #include "StaticRecompRenderLayerHook.h"
+#include "RecompOptionsMenuUS.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -69,11 +70,14 @@ std::set<std::uint32_t> SetupPs1Pcs(const std::string& text, const std::string& 
                                     const std::string& flag) {
   std::set<std::uint32_t> out;
   static const std::regex block(R"((?:if|elseif) \(([^\n{]*)\) \{\n([\s\S]*?)\n\})");
-  const std::regex pc("'" + flag + R"(', '(0x[0-9A-Fa-f]+)')");
+  const std::regex pc("'" + flag + R"(', '(0x[0-9A-Fa-f]+)(?:@[0-7])?')");
   for (std::sregex_iterator it(text.begin(), text.end(), block), end; it != end; ++it) {
     if ((*it)[1].str().find("'" + disc_id + "'") == std::string::npos)
       continue;
     const std::string body = (*it)[2].str();
+    // Only the per-disc leader-case lists, as for setup.sh (the guests' gated sites are another list).
+    if (body.find("'--direct-calls'") == std::string::npos)
+      continue;
     for (std::sregex_iterator p(body.begin(), body.end(), pc); p != end; ++p)
       out.insert(static_cast<std::uint32_t>(std::stoul((*p)[1].str(), nullptr, 16)));
   }
@@ -125,12 +129,35 @@ int main() {
   Check(StaticRecompIsSceneEffect(true, 6, 1, 6), "per-view drawer after the HUD layer");
   Check(!StaticRecompIsSceneEffect(false, 2, 3, 2), "three-stage menu panel");
   Check(!StaticRecompIsSceneEffect(false, 2, 1, 1), "setup-1 menu panel");
+  {
+    char want[64];
+    for (const std::uint32_t pc : {RecompOptionsMenuUS::kSetScreenPc, RecompOptionsMenuUS::kSetPagePc,
+                                   RecompOptionsMenuUS::kModeSelectInitPc,
+                                   RecompOptionsMenuUS::kModeSelectInputPc}) {
+      std::snprintf(want, sizeof want, "--gated-pc 0x%08X@%u", pc, RecompOptionsMenuUS::kGateGroup);
+      Check(setup.find(want) != std::string::npos, "setup.sh gates the options hooks in their group");
+      std::snprintf(want, sizeof want, "'--gated-pc', '0x%08X@%u'", pc, RecompOptionsMenuUS::kGateGroup);
+      Check(setup_ps1.find(want) != std::string::npos, "setup.ps1 gates the options hooks in their group");
+    }
+  }
   for (const auto& row : kStaticRecompFmvHookTable) {
-    const auto want = AsSet(row.pcs);
+    auto want = AsSet(row.pcs);
     std::set<std::uint32_t> want_gated;
     const StaticRecompRenderLayerHooks layer = StaticRecompFindRenderLayerHooks(row.game_id);
     if (layer.layer_pc != kStaticRecompNoLayerHook)
       want_gated = {layer.layer_pc, layer.item_pc};
+    // The game's screen setter and menu page setter, for the in-game Video Settings pages
+    // (RecompOptionsMenu.h): GATED, not dispatch points -- two more --dispatch-pc cost +18.5%
+    // cycles in gameplay (desktop, fixed work). The US arm, which Plus shares; the runtime
+    // arms their group on the US disc only.
+    const std::string id = row.game_id;
+    if (id == "GRSEAF" || id == "GRSEPS")
+    {
+      want_gated.insert(RecompOptionsMenuUS::kSetScreenPc);
+      want_gated.insert(RecompOptionsMenuUS::kSetPagePc);
+      want_gated.insert(RecompOptionsMenuUS::kModeSelectInitPc);  // MODE SELECT's EXIT GAME
+      want_gated.insert(RecompOptionsMenuUS::kModeSelectInputPc);
+    }
     if (SetupPcs(setup, row.game_id, "--dispatch-pc") != want ||
         SetupPcs(setup, row.game_id, "--gated-pc") != want_gated) {
       std::fprintf(stderr, "FAIL: setup.sh's --dispatch-pc / --gated-pc lists for %s are not its hooks\n",

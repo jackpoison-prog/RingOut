@@ -13,6 +13,7 @@
 // compile-time constants, so navigation works with nothing booted.
 
 #include "VideoCommon/RecompMenu.h"
+#include "VideoCommon/RecompDisplayRefresh.h"
 
 #include "Common/Config/Config.h"
 #include "Core/Config/GraphicsSettings.h"
@@ -22,7 +23,13 @@
 #include "UICommon/UICommon.h"
 #include "VideoCommon/VideoConfig.h"
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <filesystem>
+#include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
 using Key = RecompMenu::Key;
@@ -175,6 +182,148 @@ int main()
   RecompMenu::OnKey(Key::Right);
   if (Config::Get(Config::MAIN_AUDIO_MUTED) != muted_after)
     return 12;
+
+  // --- The in-game Video Settings page (RecompMenu::PageRows / ApplyPageRows, Video).
+  // Its rows are the overlay's own settings; these pin the order, the Smooth Motion
+  // filter, the index round trip and that a page only applies what the player changed.
+  {
+    std::vector<std::string> expected = {
+        "Internal Resolution", "Anti-Aliasing", "Anisotropic Filter", "Texture Filtering",
+        "V-Sync",              "Smooth Motion", "Screen Shape",       "Aspect Ratio",
+        "Lens Flares",         "Filter",        "Texture Packs",      "Show FPS",
+        "Fullscreen"};
+    if (!RecompDisplayRefresh::SmoothMotionOffered())
+      std::erase(expected, std::string("Smooth Motion"));
+    auto rows = RecompMenu::PageRows(RecompMenu::SettingsPage::Video);
+    std::vector<std::string> labels;
+    for (const auto& row : rows)
+      labels.push_back(row.label);
+    if (labels != expected)  // VideoRowsMatchSpecOrder / VideoRowsOmitSmoothMotionWhenNotOffered
+      return 20;
+    for (const auto& row : rows)
+      if (row.values.empty() || row.current < 0 ||
+          row.current >= static_cast<int>(row.values.size()))
+        return 21;
+
+    const auto find = [&](const char* label) {
+      return static_cast<int>(std::find(labels.begin(), labels.end(), label) - labels.begin());
+    };
+    const int aa = find("Anti-Aliasing"), res = find("Internal Resolution"),
+              vsync = find("V-Sync");
+
+    // SetItemIndexRoundTrips: through the page's own apply path.
+    std::vector<int> opened;
+    for (const auto& row : rows)
+      opened.push_back(row.current);
+    std::vector<int> closed = opened;
+    closed[aa] = 2;
+    closed[res] = 2;
+    RecompMenu::ApplyPageRows(RecompMenu::SettingsPage::Video, opened, closed);
+    if (Config::Get(Config::GFX_MSAA) != 4u || Config::Get(Config::GFX_EFB_SCALE) != 3)
+      return 22;
+    rows = RecompMenu::PageRows(RecompMenu::SettingsPage::Video);
+    if (rows[aa].current != 2 || rows[res].current != 2 || rows[aa].values[2] != "4x MSAA")
+      return 23;
+
+    // ExitAppliesOnlyRowsThePlayerChanged: the overlay changes V-Sync while the page is
+    // open; leaving the page after changing only Anti-Aliasing must keep it.
+    opened.clear();
+    for (const auto& row : rows)
+      opened.push_back(row.current);
+    const bool vsync_before = Config::Get(Config::GFX_VSYNC);
+    Config::SetBase(Config::GFX_VSYNC, !vsync_before);
+    closed = opened;
+    closed[aa] = 1;
+    RecompMenu::ApplyPageRows(RecompMenu::SettingsPage::Video, opened, closed);
+    if (Config::Get(Config::GFX_VSYNC) == vsync_before || Config::Get(Config::GFX_MSAA) != 2u)
+      return 24;
+    if (vsync >= static_cast<int>(rows.size()))
+      return 25;
+  }
+
+  // --- The in-game Audio Settings page (SettingsPage::Audio): the overlay's AUDIO rows.
+  {
+    using RecompMenu::SettingsPage;
+    auto rows = RecompMenu::PageRows(SettingsPage::Audio);
+    std::vector<std::string> labels;
+    for (const auto& row : rows)
+      labels.push_back(row.label);
+    // AudioRowsMatchSpec
+    if (labels != std::vector<std::string>{"Volume", "Mute", "Audio Latency", "Fill Audio Gaps"})
+      return 30;
+    if (rows[0].values.size() != 21 || rows[1].values.size() != 2 || rows[2].values.size() != 41 ||
+        rows[3].values.size() != 2)
+      return 31;
+    if (rows[0].values[20] != "100" || rows[0].values[0] != "0" || rows[2].values[40] != "200 ms" ||
+        rows[2].values[0] != "0 ms" || rows[1].values[1] != "ON" || rows[3].values[0] != "OFF")
+      return 32;
+
+    // AudioRowsRoundTrip: every index of every row, through the page's apply path; the row's
+    // current index and value name follow.
+    for (int r = 0; r < 4; ++r)
+    {
+      for (int i = 0; i < static_cast<int>(rows[r].values.size()); ++i)
+      {
+        std::vector<int> opened;
+        for (const auto& row : RecompMenu::PageRows(SettingsPage::Audio))
+          opened.push_back(row.current);
+        std::vector<int> closed = opened;
+        closed[r] = i;
+        RecompMenu::ApplyPageRows(SettingsPage::Audio, opened, closed);
+        const auto after = RecompMenu::PageRows(SettingsPage::Audio);
+        if (after[r].current != i)
+          return 33;
+      }
+    }
+    Config::SetBase(Config::MAIN_AUDIO_VOLUME, 35);
+    if (RecompMenu::PageRows(SettingsPage::Audio)[0].current != 7)
+      return 34;
+
+    // AudioOffGridValueKeptWhenRowUntouched: hand-edited values off the 5-step grid show the
+    // step below and survive a page that changed another row.
+    Config::SetBase(Config::MAIN_AUDIO_LATENCY, 32);
+    Config::SetBase(Config::MAIN_AUDIO_VOLUME, 47);
+    rows = RecompMenu::PageRows(SettingsPage::Audio);
+    if (rows[2].current != 6 || rows[0].current != 9)
+      return 35;
+    const bool muted = Config::Get(Config::MAIN_AUDIO_MUTED);
+    std::vector<int> opened;
+    for (const auto& row : rows)
+      opened.push_back(row.current);
+    std::vector<int> closed = opened;
+    closed[1] = muted ? 0 : 1;
+    RecompMenu::ApplyPageRows(SettingsPage::Audio, opened, closed);
+    if (Config::Get(Config::MAIN_AUDIO_LATENCY) != 32 || Config::Get(Config::MAIN_AUDIO_VOLUME) != 47 ||
+        Config::Get(Config::MAIN_AUDIO_MUTED) == muted)
+      return 36;
+    // AudioOffGridEditLandsOnShownValue: picking a value on the page gives exactly that value,
+    // even from off the grid (47 -> "0" is silence, not 2; 32 -> "35 ms" is 35).
+    opened.clear();
+    for (const auto& row : RecompMenu::PageRows(SettingsPage::Audio))
+      opened.push_back(row.current);
+    closed = opened;
+    closed[0] = 0;
+    closed[2] = 7;
+    RecompMenu::ApplyPageRows(SettingsPage::Audio, opened, closed);
+    if (Config::Get(Config::MAIN_AUDIO_VOLUME) != 0 || Config::Get(Config::MAIN_AUDIO_LATENCY) != 35)
+      return 37;
+  }
+
+  // QueueQuitCallsQuitOnce: the game's QUIT GAME (CPU thread) asks; the host's next tick quits
+  // through the overlay's Quit path, once (Auto-Resume off here).
+  {
+    static std::atomic<int> quits{0};
+    RecompMenu::SetQuitCallback([] { ++quits; });
+    RecompMenu::QueueQuit();
+    RecompMenu::HostTick();
+    RecompMenu::HostTick();
+    for (int i = 0; i < 600 && quits.load() == 0; ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    RecompMenu::SetQuitCallback(nullptr);
+    if (quits.load() != 1)
+      return 38;
+  }
 
   UICommon::Shutdown();
   fs::remove_all(root);

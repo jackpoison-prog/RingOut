@@ -151,6 +151,24 @@ pick_terminal() {
     fi
 }
 
+# needs_terminal_window: 0 when the questions would be terminal prompts that nobody can
+# see: started from the desktop (a double-click, no terminal on stdin) with no kdialog or
+# zenity. Not again once relaunched in a terminal window (RINGOUT_IN_TERMINAL).
+needs_terminal_window() {
+    [ -z "${RINGOUT_IN_TERMINAL:-}" ] && [ ! -t 0 ] &&
+    [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "$(ui_backend)" = tty ]
+}
+
+# relaunch_in_terminal <AppRun> <args...>: run the installer again in a new terminal window
+# and wait for it. 1 when there is no terminal program to open.
+relaunch_in_terminal() {
+    local term
+    read -ra term <<< "$(pick_terminal)"
+    [ "${#term[@]}" -gt 0 ] || return 1
+    RINGOUT_IN_TERMINAL=1 "${term[@]}" "$@"
+    return 0
+}
+
 # run_build <install> <setup.sh arguments...> -> setup.sh's status. In a terminal window
 # when there is a desktop; in this terminal for terminal prompts; with no terminal program,
 # into work/installer-build.log.

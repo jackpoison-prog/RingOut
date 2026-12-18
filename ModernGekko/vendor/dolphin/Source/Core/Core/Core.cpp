@@ -68,6 +68,7 @@
 #include "Core/NetPlay/NetPlayProto.h"
 #include "Core/RecompDeterminism.h"
 #include "Core/RecompGuest.h"
+#include "Core/PowerPC/StaticRecomp/StaticRecompCore.h"
 #include "Core/RecompWidescreen.h"
 #include "Core/Cheats/PatchEngine.h"
 #include "Core/PowerPC/GDBStub.h"
@@ -149,6 +150,10 @@ void FrameUpdateOnCPUThread()
 
   // Same again: Spawn's table rows go into guest RAM once per boot, while he is on.
   RecompGuest::OnFrame(Core::System::GetInstance());
+
+  // Same again: the in-game Video Settings page in the fight pause closes without a call.
+  if (g_static_recomp_core != nullptr)
+    g_static_recomp_core->OnOptionsFrame();
 }
 
 void OnFrameEnd(Core::System& system)

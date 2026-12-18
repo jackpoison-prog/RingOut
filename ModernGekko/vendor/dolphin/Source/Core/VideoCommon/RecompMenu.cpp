@@ -83,6 +83,8 @@
 
 namespace RecompMenu
 {
+void CloseAndResume();  // defined below the anonymous namespace; QuitGame needs it
+
 namespace
 {
 enum class Item
@@ -2056,6 +2058,203 @@ bool AdjustItem(Item item, int direction, State& state)
   return true;
 }
 
+
+// --- The in-game Video Settings page. Same settings, same stepping (AdjustItem), same
+// value names as ItemValue; menu_test checks the round trip.
+const std::vector<Item>& VideoPageItems()
+{
+  static const std::vector<Item> all = {
+      Item::InternalRes,  Item::AntiAliasing, Item::Anisotropy, Item::TextureFiltering,
+      Item::VSync,        Item::SmoothMotion, Item::ScreenShape, Item::AspectRatio,
+      Item::LensFlares,   Item::Filter,       Item::TexturePacks, Item::ShowFPS,
+      Item::Fullscreen};
+  static const std::vector<Item> no_smooth = [] {
+    std::vector<Item> v = all;
+    std::erase(v, Item::SmoothMotion);
+    return v;
+  }();
+  return RecompDisplayRefresh::SmoothMotionOffered() ? all : no_smooth;
+}
+
+const std::vector<Item>& PageItems(SettingsPage page)
+{
+  static const std::vector<Item> audio = {Item::Volume, Item::Muted, Item::AudioLatency,
+                                          Item::FillGaps};
+  return page == SettingsPage::Audio ? audio : VideoPageItems();
+}
+
+std::vector<std::string> PageValueNames(Item item)
+{
+  const std::vector<std::string> off_on = {"OFF", "ON"};
+  switch (item)
+  {
+  case Item::InternalRes:
+  {
+    std::vector<std::string> v;
+    for (int scale = 1; scale <= 8; ++scale)
+      v.push_back(std::to_string(scale) + "x  " + std::to_string(640 * scale) + "x" +
+                  std::to_string(528 * scale));
+    return v;
+  }
+  case Item::AntiAliasing:
+    return {"None", "2x MSAA", "4x MSAA", "8x MSAA"};
+  case Item::Anisotropy:
+    return {"Default", "1x", "2x", "4x", "8x", "16x"};
+  case Item::TextureFiltering:
+    return {"Default", "Nearest", "Linear"};
+  case Item::AspectRatio:
+    return {"Auto", "16:9", "4:3", "Stretch"};
+  case Item::ScreenShape:
+  {
+    if (!RecompWidescreen::ShapesAvailable() || NetPlay::IsNetPlayRunning() ||
+        !RecompWidescreen::IsEnabled())
+      return {ItemValue(item, 0, 0, 0, {}, {}, 0, {}, 0, false, false)};
+    std::vector<std::string> v;
+    for (int i = 0; i < RecompScreenShape::kShapeCount; ++i)
+      v.push_back(RecompScreenShape::Label(static_cast<RecompScreenShape::Shape>(i)));
+    return v;
+  }
+  case Item::Filter:
+  {
+    std::vector<std::string> v;
+    for (const FilterEntry& filter : kFilters)
+      v.push_back(filter.label);
+    return v;
+  }
+  // The overlay's steps (AdjustItem): 5 at a time, ItemValue's text.
+  case Item::Volume:
+  {
+    std::vector<std::string> v;
+    for (int volume = 0; volume <= 100; volume += 5)
+      v.push_back(std::to_string(volume));
+    return v;
+  }
+  case Item::AudioLatency:
+  {
+    std::vector<std::string> v;
+    for (int ms = 0; ms <= 200; ms += 5)
+      v.push_back(std::to_string(ms) + " ms");
+    return v;
+  }
+  default:
+    return off_on;
+  }
+}
+
+int PageCurrentIndex(Item item)
+{
+  const auto index_of = [](const auto& list, const auto& value) {
+    for (size_t i = 0; i < list.size(); ++i)
+      if (list[i] == value)
+        return static_cast<int>(i);
+    return 0;
+  };
+  switch (item)
+  {
+  case Item::InternalRes:
+    return std::clamp(Config::Get(Config::GFX_EFB_SCALE), 1, 8) - 1;
+  case Item::AntiAliasing:
+    return index_of(std::array<u32, 4>{1, 2, 4, 8}, Config::Get(Config::GFX_MSAA));
+  case Item::Anisotropy:
+    return index_of(std::array<AnisotropicFilteringMode, 6>{
+                        AnisotropicFilteringMode::Default, AnisotropicFilteringMode::Force1x,
+                        AnisotropicFilteringMode::Force2x, AnisotropicFilteringMode::Force4x,
+                        AnisotropicFilteringMode::Force8x, AnisotropicFilteringMode::Force16x},
+                    Config::Get(Config::GFX_ENHANCE_MAX_ANISOTROPY));
+  case Item::TextureFiltering:
+    return index_of(std::array<TextureFilteringMode, 3>{TextureFilteringMode::Default,
+                                                         TextureFilteringMode::Nearest,
+                                                         TextureFilteringMode::Linear},
+                    Config::Get(Config::GFX_ENHANCE_FORCE_TEXTURE_FILTERING));
+  case Item::AspectRatio:
+  {
+    AspectMode current = Config::Get(Config::GFX_ASPECT_RATIO);
+    if (current == AspectMode::Custom)
+      current = AspectMode::ForceWide;  // a screen shape steps as the 16:9 it replaces
+    return index_of(std::array<AspectMode, 4>{AspectMode::Auto, AspectMode::ForceWide,
+                                              AspectMode::ForceStandard, AspectMode::Stretch},
+                    current);
+  }
+  case Item::ScreenShape:
+    return PageValueNames(item).size() == 1 ? 0 : static_cast<int>(RecompWidescreen::GetShape());
+  case Item::Filter:
+  {
+    const std::string current = Config::Get(Config::GFX_ENHANCE_POST_SHADER);
+    for (size_t i = 0; i < kFilters.size(); ++i)
+      if (current == kFilters[i].shader)
+        return static_cast<int>(i);
+    return 0;
+  }
+  case Item::LensFlares:
+    return Config::Get(Config::GFX_HACK_SKIP_EFB_COPY_TO_RAM) ? 0 : 1;
+  case Item::VSync:
+    return Config::Get(Config::GFX_VSYNC) ? 1 : 0;
+  case Item::SmoothMotion:
+    return Config::Get(Config::GFX_SMOOTH_MOTION) ? 1 : 0;
+  case Item::TexturePacks:
+    return Config::Get(Config::GFX_HIRES_TEXTURES) ? 1 : 0;
+  case Item::ShowFPS:
+    return Config::Get(Config::GFX_SHOW_FPS) ? 1 : 0;
+  case Item::Fullscreen:
+    return Host_RendererIsFullscreen() ? 1 : 0;
+  // Off the 5-step grid (a hand-edited ini) shows the step below; ApplyPageRows leaves an
+  // untouched row alone, so the value itself is kept.
+  case Item::Volume:
+    return std::clamp(Config::Get(Config::MAIN_AUDIO_VOLUME), 0, 100) / 5;
+  case Item::AudioLatency:
+    return std::clamp(Config::Get(Config::MAIN_AUDIO_LATENCY), 0, 200) / 5;
+  case Item::Muted:
+    return Config::Get(Config::MAIN_AUDIO_MUTED) ? 1 : 0;
+  case Item::FillGaps:
+    return Config::Get(Config::MAIN_AUDIO_FILL_GAPS) ? 1 : 0;
+  default:
+    return 0;
+  }
+}
+
+const char* PageHelp(Item item)
+{
+  switch (item)
+  {
+  case Item::InternalRes:
+    return "Rendering resolution. Higher is sharper and slower.";
+  case Item::AntiAliasing:
+    return "Smooths jagged edges. Costs GPU time.";
+  case Item::Anisotropy:
+    return "Sharper textures seen at an angle.";
+  case Item::TextureFiltering:
+    return "How textures are smoothed.";
+  case Item::VSync:
+    return "Waits for the display. Stops tearing.";
+  case Item::SmoothMotion:
+    return "Blends frames on high refresh displays.";
+  case Item::ScreenShape:
+    return "Ultrawide shapes. Needs WIDE(16:9).";
+  case Item::AspectRatio:
+    return "How the picture fits the window.";
+  case Item::LensFlares:
+    return "Sun lens flares. Costs some speed.";
+  case Item::Filter:
+    return "Post-processing filter.";
+  case Item::TexturePacks:
+    return "Use installed texture packs.";
+  case Item::ShowFPS:
+    return "Show the frame rate.";
+  case Item::Fullscreen:
+    return "Fullscreen or windowed.";
+  case Item::Volume:
+    return "Overall volume of the game.";
+  case Item::Muted:
+    return "Silence all sound.";
+  case Item::AudioLatency:
+    return "Sound buffer. Raise it if sound crackles.";
+  case Item::FillGaps:
+    return "Covers short gaps when the game runs slow.";
+  default:
+    return "";
+  }
+}
+
 // Activating some rows means calling into Core, which must never happen while
 // the menu mutex is held (Draw takes the same lock from the present path) and,
 // for save states, must not happen while emulation is paused: State::Save goes
@@ -2101,6 +2300,45 @@ void QuitOnceResumed(const std::function<void()>& quit_callback)
       std::fprintf(stderr, "[menu] core did not resume; quitting anyway\n");
     quit_callback();
   }).detach();
+}
+
+
+// The Quit Game row: an Auto-Resume save first when enabled, then quit once the core runs.
+void QuitGame(const std::function<void()>& quit_callback)
+{
+  if (!quit_callback)
+    return;
+  if (Config::Get(RECOMP_AUTO_RESUME) &&
+      Core::GetState(Core::System::GetInstance()) == Core::State::Running)
+  {
+    // Capture the auto-resume state before quitting. State::SaveAs only
+    // QUEUES: the snapshot runs later on the CPU thread and the file is
+    // written by the compress worker (temp file + rename), so quitting right
+    // away could tear the core down first. A worker deletes the old file,
+    // queues the save, waits for the renamed file to appear, then quits.
+    // Never block the host thread on the CPU thread here (see the pause
+    // deadlock note above).
+    std::thread([quit_callback] {
+      auto& system = Core::System::GetInstance();
+      const std::string path = AutoResumePath();
+      File::Delete(path);
+      std::fprintf(stderr, "[autoresume] saving %s\n", path.c_str());
+      ::State::SaveAs(system, path);
+      for (int i = 0; i < 1000 && !File::Exists(path); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      std::fprintf(stderr, "[autoresume] save %s\n",
+                   File::Exists(path) ? "complete" : "TIMED OUT");
+      quit_callback();
+    }).detach();
+  }
+  else
+  {
+    // Same paused-core teardown hazard as StartNetplay: the menu is open, so
+    // the CPU thread is parked and a straight quit_callback() here wedges
+    // shutdown. Resume first, then quit once it has taken.
+    CloseAndResume();
+    QuitOnceResumed(quit_callback);
+  }
 }
 
 // Hand the netplay request to the runner and let it restart into the lobby.
@@ -2972,39 +3210,7 @@ void OnKey(Key key)
     break;
   }
   case Action::Quit:
-    if (!quit_callback)
-      break;
-    if (Config::Get(RECOMP_AUTO_RESUME) &&
-        Core::GetState(Core::System::GetInstance()) == Core::State::Running)
-    {
-      // Capture the auto-resume state before quitting. State::SaveAs only
-      // QUEUES: the snapshot runs later on the CPU thread and the file is
-      // written by the compress worker (temp file + rename), so quitting right
-      // away could tear the core down first. A worker deletes the old file,
-      // queues the save, waits for the renamed file to appear, then quits.
-      // Never block the host thread on the CPU thread here (see the pause
-      // deadlock note above).
-      std::thread([quit_callback] {
-        auto& system = Core::System::GetInstance();
-        const std::string path = AutoResumePath();
-        File::Delete(path);
-        std::fprintf(stderr, "[autoresume] saving %s\n", path.c_str());
-        ::State::SaveAs(system, path);
-        for (int i = 0; i < 1000 && !File::Exists(path); ++i)
-          std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        std::fprintf(stderr, "[autoresume] save %s\n",
-                     File::Exists(path) ? "complete" : "TIMED OUT");
-        quit_callback();
-      }).detach();
-    }
-    else
-    {
-      // Same paused-core teardown hazard as StartNetplay: the menu is open, so
-      // the CPU thread is parked and a straight quit_callback() here wedges
-      // shutdown. Resume first, then quit once it has taken.
-      CloseAndResume();
-      QuitOnceResumed(quit_callback);
-    }
+    QuitGame(quit_callback);
     break;
   case Action::LoadState:
     if (!StateSlotUsed(slot))
@@ -4192,9 +4398,98 @@ void PollMenuGamepad()
   }
 }
 
+namespace
+{
+std::mutex s_page_apply_mutex;
+struct PageApply
+{
+  SettingsPage page;
+  std::vector<int> opened, closed;
+};
+std::vector<PageApply> s_page_applies;
+std::vector<bool> s_game_ratios;
+}  // namespace
+
+bool GameScreenRatioLocked()
+{
+  return WidescreenBlockedBy43();
+}
+
+void QueueGameScreenRatio(bool wide)
+{
+  RecompWidescreen::HoldGameRatio(true);
+  std::lock_guard<std::mutex> guard(s_page_apply_mutex);
+  s_game_ratios.push_back(wide);
+}
+
+bool s_quit_queued = false;   // guarded by s_page_apply_mutex
+bool s_quit_started = false;
+
+void QueuePageApply(SettingsPage page, std::vector<int> opened, std::vector<int> closed)
+{
+  std::lock_guard<std::mutex> guard(s_page_apply_mutex);
+  s_page_applies.push_back({page, std::move(opened), std::move(closed)});
+}
+
+void QueueQuit()
+{
+  std::lock_guard<std::mutex> guard(s_page_apply_mutex);
+  s_quit_queued = true;
+}
+
 void HostTick()
 {
   PollMenuGamepad();
+
+  {
+    bool quit = false;
+    {
+      std::lock_guard<std::mutex> guard(s_page_apply_mutex);
+      quit = s_quit_queued && !s_quit_started;
+      s_quit_queued = false;
+      s_quit_started = s_quit_started || quit;
+    }
+    std::function<void()> quit_callback;
+    if (quit)
+    {
+      std::lock_guard<std::mutex> guard(s_state.mutex);
+      quit_callback = s_state.quit_callback;
+    }
+    if (quit)
+    {
+      std::fprintf(stderr, "[options] Quit Game confirmed\n");
+      QuitGame(quit_callback);
+    }
+  }
+
+  {
+    std::vector<PageApply> applies;
+    {
+      std::lock_guard<std::mutex> guard(s_page_apply_mutex);
+      applies.swap(s_page_applies);
+    }
+    for (const PageApply& apply : applies)
+      if (ApplyPageRows(apply.page, apply.opened, apply.closed))
+        std::fprintf(stderr, "[options] %s Settings applied\n",
+                     apply.page == SettingsPage::Audio ? "Audio" : "Video");
+
+    std::vector<bool> ratios;
+    {
+      std::lock_guard<std::mutex> guard(s_page_apply_mutex);
+      ratios.swap(s_game_ratios);
+    }
+    for (const bool wide : ratios)
+    {
+      if (!WidescreenBlockedBy43() && RecompWidescreen::IsEnabled() != wide &&
+          RecompWidescreen::Toggle())
+      {
+        Config::Save();
+        std::fprintf(stderr, "[options] Screen Ratio -> widescreen %s\n", wide ? "on" : "off");
+      }
+    }
+    if (!ratios.empty())
+      RecompWidescreen::HoldGameRatio(false);
+  }
 
   // Free Look's camera is driven by its own input mapping (Shift+WASDQE to move,
   // Shift+mouse to look) and needs pumping from the host thread every iteration
@@ -4342,5 +4637,73 @@ void PumpFrame()
     if (g_presenter)
       g_presenter->Present();
   });
+}
+
+std::vector<PageRow> PageRows(SettingsPage page)
+{
+  std::lock_guard<std::mutex> guard(s_state.mutex);
+  std::vector<PageRow> rows;
+  for (const Item item : PageItems(page))
+    rows.push_back({ItemLabel(item), PageValueNames(item), PageHelp(item), PageCurrentIndex(item)});
+  return rows;
+}
+
+bool ApplyPageRows(SettingsPage page, const std::vector<int>& opened,
+                   const std::vector<int>& closed)
+{
+  bool changed = false, save = false, fullscreen = false;
+  int resolution_to_persist = -1;
+  std::function<void()> fullscreen_callback;
+  {
+    std::lock_guard<std::mutex> guard(s_state.mutex);
+    const std::vector<Item>& items = PageItems(page);
+    const size_t n = std::min({items.size(), opened.size(), closed.size()});
+    for (size_t i = 0; i < n; ++i)
+    {
+      if (opened[i] == closed[i])
+        continue;
+      const Item item = items[i];
+      const int count = static_cast<int>(PageValueNames(item).size());
+      const int target = std::clamp(closed[i], 0, count - 1);
+      if (item == Item::Fullscreen)
+      {
+        fullscreen = target != PageCurrentIndex(item);
+        continue;
+      }
+      // Volume and latency are numbers on a 5-step grid: set the value the row showed, so a
+      // hand-edited off-grid value lands exactly on the pick (47 -> "0" is 0, not 2).
+      if (item == Item::Volume || item == Item::AudioLatency)
+      {
+        Config::SetBase(item == Item::Volume ? Config::MAIN_AUDIO_VOLUME : Config::MAIN_AUDIO_LATENCY,
+                        target * 5);
+        save = changed = true;
+        continue;
+      }
+      // Step the way the arrows do; stop if a step is refused (netplay, 4:3 ...).
+      for (int guard_steps = 0; guard_steps < count; ++guard_steps)
+      {
+        const int at = PageCurrentIndex(item);
+        if (at == target)
+          break;
+        save |= AdjustItem(item, target > at ? 1 : -1, s_state);
+        if (PageCurrentIndex(item) == at)
+          break;
+        changed = true;
+      }
+    }
+    resolution_to_persist = s_state.pending_resolution_scale;
+    s_state.pending_resolution_scale = -1;
+    fullscreen_callback = s_state.fullscreen_callback;
+  }
+  if (resolution_to_persist > 0)
+    WriteFrontendResolution(resolution_to_persist);
+  if (save)
+    Config::Save();
+  if (fullscreen && fullscreen_callback)
+  {
+    fullscreen_callback();
+    changed = true;
+  }
+  return changed;
 }
 }  // namespace RecompMenu

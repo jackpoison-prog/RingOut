@@ -625,12 +625,18 @@ case "$DISC_ID" in GRSEAF|GRSJAF|GRSPAF|GRSEPS) LEADER_CASES=(--leader-cases);; 
 #
 # US AND PLUS. Plus is a hack of the US text -- its movie library is
 # byte-identical at all six addresses -- and it was playtested on this build,
-# which is the same bar the US disc had to clear.
+# which is the same bar the US disc had to clear. 0x801325E0 (the game's screen setter) and
+# 0x80133D44 (its menu page setter) are gate group 3, hooked for the in-game Video Settings
+# pages (Options screen and fight pause; armed on the US disc only; RecompOptionsMenu.h).
+# 0x80128FF4 and 0x80129D38 (MODE SELECT's set-up and its input block) are group 3 too: EXIT GAME.
+# Gated, NOT --dispatch-pc: two more dispatch points cost +18.5% cycles in gameplay.
 case "$DISC_ID" in
 GRSEAF|GRSEPS) LEADER_CASES+=(--direct-calls
     --dispatch-pc 0x8020C1E8 --dispatch-pc 0x80209138 --dispatch-pc 0x8020D3B8
     --dispatch-pc 0x80207E90 --dispatch-pc 0x80207EE8 --dispatch-pc 0x80208244
-    --gated-pc 0x80020348 --gated-pc 0x8001F804);;
+    --gated-pc 0x80020348 --gated-pc 0x8001F804
+    --gated-pc 0x801325E0@3 --gated-pc 0x80133D44@3
+    --gated-pc 0x80128FF4@3 --gated-pc 0x80129D38@3);;
 esac
 # Spawn as character 29 (US only): his per-character code sites, gate group 1. Each is a compare on a
 # character ID whose cases stop at Link (27); while he is on, the run loop gives that one decision

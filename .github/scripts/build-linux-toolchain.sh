@@ -6,7 +6,7 @@
 #
 #   .github/scripts/build-linux-toolchain.sh <out-dir>      -> <out-dir>/toolchain/
 #
-# Env: CACHE=dir   where downloads are kept (default /mnt/hermes/ringout-work/toolchain-cache)
+# Env: CACHE=dir   where downloads are kept (default ~/.cache/ringout/toolchain-cache)
 #
 # It ends by proving the result with an EMPTY environment (env -i): a probe
 # compiles and links as a program and as an -flto shared library, against the
@@ -16,7 +16,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOCK="$HERE/linux-toolchain.lock"
 OUT="${1:?usage: build-linux-toolchain.sh <out-dir>}"
-CACHE="${CACHE:-/mnt/hermes/ringout-work/toolchain-cache}"
+CACHE="${CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ringout/toolchain-cache}"
 TC="$OUT/toolchain"
 CLANG_MAJOR=23
 MODULE_GLIBC_FLOOR=2.36   # the sysroot's glibc: what the player's module may need
